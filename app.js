@@ -9,13 +9,18 @@ import {
   MAX_SUBJECT_CONTEXT_LENGTH,
   ALLOWED_IMAGE_MIME_TYPES,
   MAX_GUEST_IMAGE_BYTES,
-  buildModeConfig,
   getModeLabel,
-  getOutputTokenBudget,
-  classifyGeneratedResponse,
-  isRetryableForLength,
   RESPONSE_ISSUE
 } from './shared/study-config.js';
+import {
+  BYOK_MODEL_CATALOG,
+  DEFAULT_BYOK_MODEL,
+  loadByokModelPreference,
+  saveByokModelPreference,
+  normalizeGuestModelId,
+  formatGuestModelNote
+} from './shared/gemini-models.js';
+import { generateByokDeck } from './shared/byok-generation.js';
 import { validateApiKeyFormat } from './shared/api-key-validation.js';
 import { mapByokErrorToFailure } from './shared/byok-error-mapping.js';
 import {
@@ -39,7 +44,7 @@ const State = {
   uploadedImageMimeType: null,
   selectedMode: 'summary', // 'summary' | 'eli5' | 'notes' | 'flashcards'
   selectedTheme: 'aura-mesh', // 'aura-mesh' | 'cyber-midnight' | 'sunset-glow' | 'minimal-grid'
-  selectedModel: 'gemini-2.5-flash',
+  selectedModel: DEFAULT_BYOK_MODEL, // BYOK only — guest model is chosen by the server
   focusSubjectContext: '',
   isGenerating: false,
   history: [],
@@ -47,7 +52,7 @@ const State = {
 
   // Guest / BYOK access mode
   accessMode: 'guest', // 'guest' | 'byok'
-  guestConfig: { guestModeEnabled: false, turnstileSiteKey: null, guestDailyLimit: 5 },
+  guestConfig: { guestModeEnabled: false, turnstileSiteKey: null, guestDailyLimit: 5, guestModel: null },
   guestConfigLoaded: false, // true once we have a definitive answer, either way
   // true only when /api/public-config itself could not be reached/parsed
   // (network error, 5xx, malformed body) — distinct from the owner
@@ -331,11 +336,45 @@ function loadSavedSettings() {
   State.selectedTheme = localStorage.getItem('openstudydeck_pref_theme') || 'aura-mesh';
   applyTheme(State.selectedTheme);
   
-  State.selectedModel = localStorage.getItem('openstudydeck_pref_model') || 'gemini-2.5-flash';
+  populateModelSelector();
+  State.selectedModel = loadByokModelPreference(safeLocalStorage());
   DOM.modelSelector.value = State.selectedModel;
   
   State.focusSubjectContext = localStorage.getItem('openstudydeck_pref_context') || '';
   DOM.systemContextInput.value = State.focusSubjectContext;
+}
+
+// localStorage can throw on access in some privacy modes; the model
+// preference helpers treat a null storage as "nothing saved".
+function safeLocalStorage() {
+  try {
+    return window.localStorage;
+  } catch (err) {
+    return null;
+  }
+}
+
+// Rebuilds the existing selector's options from the shared BYOK catalog so
+// markup and code can't drift. Layout and styling are untouched.
+function populateModelSelector() {
+  if (!DOM.modelSelector) return;
+  const options = BYOK_MODEL_CATALOG.map((entry) => {
+    const option = document.createElement('option');
+    option.value = entry.id;
+    option.textContent = entry.label;
+    return option;
+  });
+  DOM.modelSelector.replaceChildren(...options);
+}
+
+// Re-validates the BYOK model (e.g. before generation) and keeps State,
+// the selector and the saved preference in agreement.
+function syncSelectedModel(raw) {
+  State.selectedModel = saveByokModelPreference(safeLocalStorage(), raw);
+  if (DOM.modelSelector && DOM.modelSelector.value !== State.selectedModel) {
+    DOM.modelSelector.value = State.selectedModel;
+  }
+  return State.selectedModel;
 }
 
 function saveHistory() {
@@ -528,8 +567,7 @@ function initEventListeners() {
   
   // 5. Advanced Preferences
   DOM.modelSelector.addEventListener('change', (e) => {
-    State.selectedModel = e.target.value;
-    localStorage.setItem('openstudydeck_pref_model', State.selectedModel);
+    syncSelectedModel(e.target.value);
   });
   DOM.systemContextInput.addEventListener('input', (e) => {
     State.focusSubjectContext = e.target.value;
@@ -693,13 +731,15 @@ async function fetchPublicConfig() {
     State.guestConfig = {
       guestModeEnabled: !!data.guestModeEnabled,
       turnstileSiteKey: data.turnstileSiteKey || null,
-      guestDailyLimit: Number(data.guestDailyLimit) > 0 ? Number(data.guestDailyLimit) : 5
+      guestDailyLimit: Number(data.guestDailyLimit) > 0 ? Number(data.guestDailyLimit) : 5,
+      // Non-secret: the model ID the server is configured to request.
+      guestModel: normalizeGuestModelId(data.guestModel)
     };
   } catch (err) {
     // The config endpoint itself could not be reached or parsed — this is
     // NOT the same as the owner explicitly disabling guest access, so it
     // must not be reported to the user as "Guest Access has been disabled".
-    State.guestConfig = { guestModeEnabled: false, turnstileSiteKey: null, guestDailyLimit: 5 };
+    State.guestConfig = { guestModeEnabled: false, turnstileSiteKey: null, guestDailyLimit: 5, guestModel: null };
     State.guestConfigUnavailable = true;
     if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
       console.info('[Open Study Deck] /api/public-config could not be reached. Plain `npm run dev` mocks this route already; for full Cloudflare Pages Functions parity (real KV bindings, etc.) use `npm run dev:cf` (wrangler pages dev). See docs/CLOUDFLARE_GUEST_AI_SETUP.md.');
@@ -769,9 +809,14 @@ function syncAccessModeUI() {
 
   if (DOM.guestPanel) DOM.guestPanel.style.display = isGuest ? 'flex' : 'none';
 
-  // Guest mode uses a server-controlled model — never let the browser pick one.
+  // Guest mode uses a server-controlled model — never let the browser pick
+  // one. The selector keeps showing the visitor's BYOK preference, which is
+  // left untouched for when they switch back.
   if (DOM.modelSelector) DOM.modelSelector.disabled = isGuest;
-  if (DOM.modelSelectorGuestNote) DOM.modelSelectorGuestNote.style.display = isGuest ? 'block' : 'none';
+  if (DOM.modelSelectorGuestNote) {
+    DOM.modelSelectorGuestNote.textContent = formatGuestModelNote(State.guestConfig.guestModel);
+    DOM.modelSelectorGuestNote.style.display = isGuest ? 'block' : 'none';
+  }
 
   if (!isGuest) {
     if (DOM.guestStatusMessage) {
@@ -1115,11 +1160,14 @@ async function handleByokGeneration() {
   trackAnalyticsEvent('generation_started', { access_mode: 'byok', study_mode: State.selectedMode, input_type: input.inputType });
   setGenerationLoadingState(true);
 
+  // Validate the saved/selected model again right before generation.
+  const model = syncSelectedModel(State.selectedModel);
+
   try {
     const ai = new GoogleGenAI({ apiKey: State.apiKey });
     const result = await generateByokDeck({
       ai,
-      model: State.selectedModel,
+      model,
       payloadObject,
       mode: State.selectedMode,
       subjectContext: State.focusSubjectContext,
@@ -1343,119 +1391,6 @@ async function handleGuestGeneration() {
     resetTurnstileWidget();
     setGenerationLoadingState(false);
   }
-}
-
-// Model used both as the existing hard-failure fallback and as the request
-// target for a compact retry (compact retry always reuses the ORIGINALLY
-// selected model, never this constant, unless they're already the same).
-const BYOK_FALLBACK_MODEL = 'gemini-2.5-flash';
-
-// Orchestrates a full BYOK generation, including the same call-policy cap
-// as the Guest path: at most 2 total Gemini calls.
-//   - If the first call throws (network/invalid key/quota/etc), try the
-//     existing model-fallback ONCE — never also attempt a compact retry
-//     after that (keeps the total at 2).
-//   - If the first call succeeds but the content is truncated/malformed
-//     specifically due to length, attempt ONE compact retry on the SAME
-//     model instead of switching models — output-limit issues are a
-//     length problem, not a reason to distrust the model choice.
-// Throws an Error with `.responseIssue`/`.completion` set for content-level
-// failures (safety block, malformed/invalid structure, empty, or a
-// still-failing compact retry) so the caller can show an actionable message.
-async function generateByokDeck({ ai, model, payloadObject, mode, subjectContext, sourceLength }) {
-  const maxOutputTokens = getOutputTokenBudget(mode);
-  const primaryModeConfig = buildModeConfig(mode, subjectContext, sourceLength);
-
-  let firstResponse;
-  let usedFallbackModel = false;
-  try {
-    firstResponse = await callGeminiSdk(ai, model, payloadObject, primaryModeConfig, maxOutputTokens);
-  } catch (err) {
-    if (model !== BYOK_FALLBACK_MODEL) {
-      console.warn(`Primary model call to ${model} failed, testing fallback '${BYOK_FALLBACK_MODEL}'...`, err);
-      firstResponse = await callGeminiSdk(ai, BYOK_FALLBACK_MODEL, payloadObject, primaryModeConfig, maxOutputTokens);
-      usedFallbackModel = true;
-    } else {
-      throw err;
-    }
-  }
-
-  const firstClassification = classifyGeneratedResponse({
-    mode,
-    text: extractSdkResponseText(firstResponse),
-    finishReason: extractSdkFinishReason(firstResponse)
-  });
-
-  if (firstClassification.issue === RESPONSE_ISSUE.OK) {
-    return { data: firstClassification.data, retried: false };
-  }
-
-  // A hard call-level fallback already happened for this generation — don't
-  // also spend a compact retry (never exceed 2 total calls).
-  if (usedFallbackModel || !isRetryableForLength(firstClassification.issue)) {
-    throw responseIssueError(firstClassification);
-  }
-
-  const compactModeConfig = buildModeConfig(mode, subjectContext, sourceLength, { compact: true });
-  const retryResponse = await callGeminiSdk(ai, model, payloadObject, compactModeConfig, maxOutputTokens);
-
-  const retryClassification = classifyGeneratedResponse({
-    mode,
-    text: extractSdkResponseText(retryResponse),
-    finishReason: extractSdkFinishReason(retryResponse)
-  });
-
-  if (retryClassification.issue === RESPONSE_ISSUE.OK) {
-    return { data: retryClassification.data, retried: true };
-  }
-
-  throw responseIssueError(retryClassification);
-}
-
-function responseIssueError(classification) {
-  const err = new Error(`model_response_issue:${classification.issue}`);
-  err.responseIssue = classification.issue;
-  err.completion = classification.completion;
-  return err;
-}
-
-async function callGeminiSdk(ai, model, payloadObject, modeConfig, maxOutputTokens) {
-  const { schema, systemInstruction, userPrompt } = modeConfig;
-  const configObj = {
-    responseMimeType: 'application/json',
-    responseJsonSchema: schema,
-    systemInstruction: systemInstruction,
-    temperature: 0.2,
-    maxOutputTokens
-  };
-
-  return await ai.models.generateContent({
-    model: model,
-    contents: [payloadObject, userPrompt],
-    config: configObj
-  });
-}
-
-// The @google/genai response exposes a `.text` convenience getter, but some
-// SDK versions throw when accessing it on a response with no text parts
-// (safety block, MAX_TOKENS with no output yet). Fall back to reading the
-// candidate's parts directly — the same shape the Guest path reads from the
-// REST API, so both paths classify responses identically.
-function extractSdkResponseText(response) {
-  try {
-    if (response && typeof response.text === 'string') return response.text;
-  } catch (err) {
-    // Fall through to manual extraction below.
-  }
-  const candidate = response && Array.isArray(response.candidates) && response.candidates[0];
-  const parts = candidate && candidate.content && candidate.content.parts;
-  const textPart = Array.isArray(parts) ? parts.find(p => typeof p.text === 'string') : null;
-  return textPart ? textPart.text : null;
-}
-
-function extractSdkFinishReason(response) {
-  const candidate = response && Array.isArray(response.candidates) && response.candidates[0];
-  return candidate && candidate.finishReason;
 }
 
 // --- Toggle Generation UI states ---

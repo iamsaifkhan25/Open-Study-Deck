@@ -89,7 +89,7 @@ describe('generate-study-deck onRequestPost', () => {
         return { ok: true, status: 200, json: async () => ({ success: true }) };
       }
       if (urlStr.includes('generateContent')) {
-        fetchCalls.push({ url: urlStr, body: JSON.parse(init.body) });
+        fetchCalls.push({ url: urlStr, headers: init.headers, body: JSON.parse(init.body) });
         const next = geminiResponseQueue.shift();
         if (!next) throw new Error('test setup error: no queued Gemini response');
         return next;
@@ -302,6 +302,218 @@ describe('generate-study-deck onRequestPost', () => {
       env: envWithBadOverride
     });
     assert.equal(fetchCalls[0].body.generationConfig.maxOutputTokens, 4096, 'invalid override falls back to mode default');
+  });
+
+  test('routes to the server-configured model despite hostile client overrides', async () => {
+    geminiResponseQueue.push(geminiCandidateResponse({ text: JSON.stringify(VALID_SUMMARY_DECK) }));
+    const env = makeEnv({ GEMINI_GUEST_MODEL: '  gemini-3.5-flash-lite  ' });
+    const res = await onRequestPost({
+      request: makeRequest({
+        mode: 'summary', inputType: 'text', text: 'Some material.', turnstileToken: 'tok',
+        // None of these may influence the server request.
+        model: 'gemini-4-hydrogen',
+        geminiModel: 'gemini-3.8-flash',
+        apiKey: 'attacker-key',
+        key: 'attacker-key',
+        thinkingConfig: { thinkingLevel: 'XHIGH' },
+        thinkingLevel: 'XHIGH',
+        maxOutputTokens: 999999,
+        generationConfig: { maxOutputTokens: 999999, temperature: 2 },
+        retry: true,
+        retries: 10,
+        compact: true
+      }),
+      env
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(fetchCalls.length, 1);
+    assert.match(fetchCalls[0].url, /\/models\/gemini-3\.5-flash-lite:generateContent$/);
+    assert.equal(fetchCalls[0].headers['x-goog-api-key'], 'test-gemini-key');
+    const generationConfig = fetchCalls[0].body.generationConfig;
+    assert.deepEqual(generationConfig.thinkingConfig, { thinkingLevel: 'MINIMAL' });
+    assert.equal(generationConfig.maxOutputTokens, 4096);
+    assert.equal(generationConfig.temperature, undefined);
+    assert.equal(generationConfig.responseMimeType, 'application/json');
+    assert.ok(generationConfig.responseJsonSchema);
+    assert.ok(!JSON.stringify(fetchCalls[0].body).includes('attacker-key'));
+    assert.doesNotMatch(fetchCalls[0].body.contents[0].parts[1].text, /shorter than usual/);
+  });
+
+  test('missing or malformed GEMINI_GUEST_MODEL: controlled config error, no Gemini/Turnstile call, no quota', async () => {
+    for (const value of [undefined, '', '   ', 'models/gemini-3.5-flash-lite', '../x', 'gemini-3.5-flash-lite?alt=sse', 'gemini 3.5']) {
+      let siteverifyCalls = 0;
+      const prevFetch = global.fetch;
+      global.fetch = async (url, init) => {
+        if (String(url).includes('siteverify')) siteverifyCalls++;
+        return prevFetch(url, init);
+      };
+      const env = makeEnv({ GEMINI_GUEST_MODEL: value });
+      const res = await onRequestPost({
+        request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok', model: 'gemini-3.8-flash' }),
+        env
+      });
+      global.fetch = prevFetch;
+      assert.equal(res.status, 500, String(value));
+      const payload = await res.json();
+      assert.equal(payload.error.code, 'SERVER_CONFIGURATION_ERROR');
+      assert.equal(siteverifyCalls, 0);
+      assert.equal(env.GUEST_USAGE.store.size, 0);
+    }
+    assert.equal(fetchCalls.length, 0);
+  });
+
+  test('404 from Gemini maps to MODEL_UNAVAILABLE with one call, no fallback model, no quota charge', async () => {
+    geminiResponseQueue.push(geminiHttpError(404, 'NOT_FOUND', 'models/gemini-3.5-flash-lite is not found'));
+    geminiResponseQueue.push(geminiCandidateResponse({ text: JSON.stringify(VALID_SUMMARY_DECK) }));
+    const env = makeEnv({ GEMINI_GUEST_MODEL: 'gemini-3.5-flash-lite' });
+    const res = await onRequestPost({
+      request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok' }),
+      env
+    });
+    assert.equal(res.status, 502);
+    const payload = await res.json();
+    assert.equal(payload.error.code, 'MODEL_UNAVAILABLE');
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(env.GUEST_USAGE.store.size, 0);
+  });
+
+  test('compact retry stays on the same configured model; charged once on success', async () => {
+    geminiResponseQueue.push(geminiCandidateResponse({ text: null, finishReason: 'MAX_TOKENS' }));
+    geminiResponseQueue.push(geminiCandidateResponse({ text: JSON.stringify(VALID_SUMMARY_DECK) }));
+    const env = makeEnv({ GEMINI_GUEST_MODEL: 'gemini-3.8-flash' });
+    const res = await onRequestPost({
+      request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok' }),
+      env
+    });
+    assert.equal(res.status, 200);
+    assert.equal(fetchCalls.length, 2);
+    for (const call of fetchCalls) {
+      assert.match(call.url, /\/models\/gemini-3\.8-flash:generateContent$/);
+      assert.deepEqual(call.body.generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+    }
+    const [[, entry]] = env.GUEST_USAGE.store.entries();
+    assert.equal(entry.value, '1');
+  });
+
+  test('provider error on the compact retry: no third call and no quota charge', async () => {
+    geminiResponseQueue.push(geminiCandidateResponse({ text: null, finishReason: 'MAX_TOKENS' }));
+    geminiResponseQueue.push(geminiHttpError(503, 'UNAVAILABLE', 'overloaded'));
+    geminiResponseQueue.push(geminiCandidateResponse({ text: JSON.stringify(VALID_SUMMARY_DECK) }));
+    const env = makeEnv();
+    const res = await onRequestPost({
+      request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok' }),
+      env
+    });
+    const payload = await res.json();
+    assert.equal(payload.error.code, 'GEMINI_SERVICE_UNAVAILABLE');
+    assert.equal(fetchCalls.length, 2);
+    assert.equal(env.GUEST_USAGE.store.size, 0);
+  });
+
+  test('rate limit (429 without quota wording) is not retried', async () => {
+    geminiResponseQueue.push(geminiHttpError(429, 'RESOURCE_EXHAUSTED', 'Too many requests'));
+    const env = makeEnv();
+    const res = await onRequestPost({
+      request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok' }),
+      env
+    });
+    const payload = await res.json();
+    assert.equal(payload.error.code, 'GEMINI_RATE_LIMIT');
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(env.GUEST_USAGE.store.size, 0);
+  });
+
+  test('network failure calling Gemini is not retried and not charged', async () => {
+    const prevFetch = global.fetch;
+    let geminiAttempts = 0;
+    global.fetch = async (url, init) => {
+      if (String(url).includes('generateContent')) { geminiAttempts++; throw new TypeError('fetch failed'); }
+      return prevFetch(url, init);
+    };
+    const env = makeEnv();
+    const res = await onRequestPost({
+      request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok' }),
+      env
+    });
+    global.fetch = prevFetch;
+    const payload = await res.json();
+    assert.equal(payload.error.code, 'GEMINI_SERVICE_UNAVAILABLE');
+    assert.equal(geminiAttempts, 1);
+    assert.equal(env.GUEST_USAGE.store.size, 0);
+  });
+
+  test('combines multipart text and ignores thought parts in the REST response', async () => {
+    const json = JSON.stringify(VALID_SUMMARY_DECK);
+    const half = Math.floor(json.length / 2);
+    geminiResponseQueue.push({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{
+          finishReason: 'STOP',
+          content: {
+            parts: [
+              { text: 'I should summarize this...', thought: true },
+              { text: json.slice(0, half) },
+              { text: json.slice(half), thoughtSignature: 'sig' }
+            ]
+          }
+        }]
+      })
+    });
+    const env = makeEnv();
+    const res = await onRequestPost({
+      request: makeRequest({ mode: 'summary', inputType: 'text', text: 'Material.', turnstileToken: 'tok' }),
+      env
+    });
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+    assert.deepEqual(payload.data, VALID_SUMMARY_DECK);
+  });
+
+  test('image input: sent as inlineData with all four study modes', async () => {
+    const decks = {
+      summary: VALID_SUMMARY_DECK,
+      eli5: { title: 'T', subtitle: 'S', analogyTitle: 'A', analogy: 'B', simpleExplanation: 'E', funFact: 'F' },
+      notes: { title: 'T', subtitle: 'S', sections: [{ header: 'H', subsections: [{ subHeader: 'SH', bullets: ['b'] }] }] },
+      flashcards: { title: 'T', subtitle: 'S', cards: [{ question: 'Q', answer: 'A' }] }
+    };
+    const env = makeEnv({ GEMINI_GUEST_MODEL: 'gemini-3.5-flash-lite', GUEST_DAILY_LIMIT: '10' });
+    for (const mode of Object.keys(decks)) {
+      fetchCalls.length = 0;
+      geminiResponseQueue.push(geminiCandidateResponse({ text: JSON.stringify(decks[mode]) }));
+      const res = await onRequestPost({
+        request: makeRequest({ mode, inputType: 'image', image: { mimeType: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }, turnstileToken: 'tok' }),
+        env
+      });
+      assert.equal(res.status, 200, mode);
+      assert.deepEqual((await res.json()).data, decks[mode]);
+      assert.deepEqual(fetchCalls[0].body.contents[0].parts[0], { inlineData: { data: 'iVBORw0KGgo=', mimeType: 'image/png' } });
+      assert.ok(fetchCalls[0].body.generationConfig.responseJsonSchema);
+    }
+  });
+
+  test('logs never contain the key, source text, generated content or provider message bodies beyond the safe summary', async () => {
+    const logged = [];
+    const originalLog = console.log;
+    const originalError = console.error;
+    console.log = (...args) => logged.push(args.join(' '));
+    console.error = (...args) => logged.push(args.join(' '));
+    try {
+      geminiResponseQueue.push(geminiCandidateResponse({ text: JSON.stringify({ ...VALID_SUMMARY_DECK, takeaway: 'GENERATED-SECRET-TAKEAWAY' }) }));
+      await onRequestPost({
+        request: makeRequest({ mode: 'summary', inputType: 'text', text: 'PRIVATE-SOURCE-TEXT', turnstileToken: 'tok' }),
+        env: makeEnv({ GEMINI_API_KEY: 'SERVER-GEMINI-KEY-VALUE' })
+      });
+    } finally {
+      console.log = originalLog;
+      console.error = originalError;
+    }
+    const all = logged.join('\n');
+    assert.ok(!all.includes('SERVER-GEMINI-KEY-VALUE'));
+    assert.ok(!all.includes('PRIVATE-SOURCE-TEXT'));
+    assert.ok(!all.includes('GENERATED-SECRET-TAKEAWAY'));
   });
 
   test('guest mode disabled short-circuits before touching Gemini or Turnstile', async () => {

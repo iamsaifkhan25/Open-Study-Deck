@@ -31,6 +31,46 @@ Built after noticing students manually creating study notes with AI tools. Open 
 
 ---
 
+## 🤖 Gemini Models
+
+Guest Access and BYOK choose their models independently.
+
+**Guest Access (set by the site owner on the server):**
+
+*   The model comes only from the server environment variable `GEMINI_GUEST_MODEL`. It must be an explicit model ID; the recommended setting is `gemini-3.5-flash-lite`. There is no built-in default, no "latest" alias, no model discovery, and no automatic switch to another model.
+*   The value is trimmed and validated. If it is missing or malformed, guest generation returns a controlled configuration error instead of guessing.
+*   Visitors cannot override the model, API key, thinking settings, output budget, or retry behaviour; any such fields in a request are ignored.
+*   Advanced Settings shows "Guest model: …" from `/api/public-config`. This is the model the server is configured to *request*, not proof of the exact model version Google served.
+*   Guest Access uses the owner's Google project, so it consumes that project's quota and may cost the owner money.
+
+**BYOK (chosen by the visitor in Advanced Settings):**
+
+| Model ID | Selector label |
+|---|---|
+| `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite — economical (default) |
+| `gemini-3.8-flash` | Gemini 3.8 Flash — more capable |
+| `gemini-4-hydrogen` | Gemini 4 Hydrogen — newer generation |
+
+*   The list is curated in `shared/gemini-models.js`; it is not filled from the models Google lists for a key.
+*   Saved selections from older versions are migrated once and saved again: `gemini-2.5-flash` and `gemini-1.5-flash` become `gemini-3.5-flash-lite`; `gemini-2.5-pro` and `gemini-3.5-flash` become `gemini-3.8-flash`. Missing or unknown values use the default. Saved decks and other preferences are not touched.
+*   Requests go to the selected model only. Errors such as an invalid key, missing permission, quota, rate limits, safety blocks, network failures, or an unavailable model are shown to the visitor and never retried automatically.
+
+**Both paths:**
+
+*   At most two Gemini calls per generation. The second call happens only when the first response was cut off by its length limit; it uses a shorter prompt on the **same** model. Guest allowance is charged only for a successful generation.
+*   Requests use JSON output with a JSON schema and a mode-specific output-token budget. They set Google's documented thinking level for each model (Flash-Lite `MINIMAL`, 3.8 Flash `LOW`, 4 Hydrogen `LOW`; other guest models use the model's default). They do not send `temperature`, `topP`, or `topK`, which Google has deprecated for current models.
+*   Thought parts in responses are ignored; only the ordinary text parts are read, in order.
+
+**Availability and cost:** Free-tier access, rate limits, and pricing depend on the Google project behind the key (its billing setup and location) and change over time. Check your own project in Google AI Studio rather than relying on this README. Official references, checked 2026-12-09:
+
+*   Pricing: <https://aistudio.google.com/docs/pricing>
+*   Deprecations and replacement models: <https://aistudio.google.com/docs/deprecations>
+*   Model pages: [gemini-3.5-flash-lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite), [gemini-3.8-flash](https://aistudio.google.com/docs/models/gemini-3.8-flash), [gemini-4-hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen)
+*   Thinking levels: <https://aistudio.google.com/docs/thinking>
+*   Sampling-parameter deprecation: <https://aistudio.google.com/docs/whats-new-gemini-3.6.md>, <https://aistudio.google.com/docs/whats-new-gemini-3.8.md>
+
+---
+
 ## 🛠️ Tech Stack
 
 *   **Frontend Core:** HTML5, CSS3, Vanilla ES6+ Javascript Modules.
@@ -56,7 +96,7 @@ Live Site: [https://openstudydeck.com](https://openstudydeck.com)
 ### Prerequisites
 
 *   A web browser.
-*   Optional (for BYOK): a Google Gemini API key. Get one for free at [Google AI Studio](https://aistudio.google.com/) in 3 clicks without a credit card.
+*   Optional (for BYOK): a Google Gemini API key from [Google AI Studio](https://aistudio.google.com/). Free-tier availability and limits depend on your Google project; see [Gemini Models](#-gemini-models).
 *   Optional (for testing Guest Access locally): see [`docs/CLOUDFLARE_GUEST_AI_SETUP.md`](docs/CLOUDFLARE_GUEST_AI_SETUP.md).
 *   Optional (for Razorpay Test Mode): see [`docs/RAZORPAY_DONATION_WORKFLOW.md`](docs/RAZORPAY_DONATION_WORKFLOW.md).
 

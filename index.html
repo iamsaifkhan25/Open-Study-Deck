@@ -374,12 +374,12 @@
                   <div class="form-group">
                     <label for="model-selector">Gemini Model</label>
                     <select id="model-selector" class="form-select">
-                      <option value="gemini-2.5-flash" selected>gemini-2.5-flash (Fast & Accurate)</option>
-                      <option value="gemini-2.5-pro">gemini-2.5-pro (Highly Cognitive)</option>
-                      <option value="gemini-1.5-flash">gemini-1.5-flash (Legacy Fast)</option>
-                      <option value="gemini-3.5-flash">gemini-3.5-flash (Experimental)</option>
+                      <!-- Kept in sync with BYOK_MODEL_CATALOG in shared/gemini-models.js (app.js rebuilds these options from it). -->
+                      <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash-Lite — economical</option>
+                      <option value="gemini-3.8-flash">Gemini 3.8 Flash — more capable</option>
+                      <option value="gemini-4-hydrogen">Gemini 4 Hydrogen — newer generation</option>
                     </select>
-                    <p class="form-hint" id="model-selector-guest-note" style="display: none;">Guest generations use the service's current optimized model.</p>
+                    <p class="form-hint" id="model-selector-guest-note" style="display: none;">Guest model information is unavailable right now. Guest generations use the model configured on this site's server.</p>
                   </div>
                   <div class="form-group">
                     <label for="system-context-input">Academic Subject Context</label>
