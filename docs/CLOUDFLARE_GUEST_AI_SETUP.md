@@ -33,13 +33,50 @@ Every credential below is created and stored by you, outside of git.
 
 ## 3. Configure the guest model
 
-1. Add an environment variable named `GEMINI_GUEST_MODEL`.
-2. Set it to a Gemini model your key has access to (e.g. a fast/cheap model
-   suited to a free shared tier). This does **not** need to be marked secret.
-3. The browser cannot override this value — `functions/api/generate-study-deck.js`
-   always uses the server-configured model, and fails clearly with
-   `SERVER_CONFIGURATION_ERROR` if this variable is missing, rather than
-   silently falling back to a potentially expensive model.
+1. Add an environment variable named `GEMINI_GUEST_MODEL` in **each**
+   Cloudflare environment that should serve Guest Access (Production and,
+   if you use it, Preview).
+2. Set it to an explicit model ID. Recommended:
+
+   ```
+   GEMINI_GUEST_MODEL=gemini-3.5-flash-lite
+   ```
+
+   This does **not** need to be marked secret.
+3. Confirm in Google AI Studio that the project behind `GEMINI_API_KEY` can
+   use that model, and check the project's quota and rate limits for it.
+4. How the value is used:
+   - It is trimmed and must be a plain model ID (lowercase letters, digits,
+     `.`, `-`, `_`; no `models/` prefix, slashes or spaces). A missing or
+     malformed value makes guest generation fail with
+     `SERVER_CONFIGURATION_ERROR` before Turnstile, quota or Gemini are
+     touched. There is no default model.
+   - There is no "latest" alias substitution, no model discovery, and no
+     automatic fallback to another model. If Google answers 404 for the
+     model, guests get `MODEL_UNAVAILABLE` and no allowance is charged.
+   - The browser cannot override the model, key, thinking settings, output
+     budget or retry behaviour; such fields in a request body are ignored.
+   - At most two Gemini calls per guest request, both on this model: the
+     second is a shorter "compact" retry used only when the first response
+     was cut off by its length limit.
+   - The server sets Google's documented thinking level for the model
+     (`gemini-3.5-flash-lite` → `MINIMAL`, `gemini-3.8-flash` → `LOW`,
+     `gemini-4-hydrogen` → `LOW`; any other model ID gets no explicit
+     thinking setting). It sends no `temperature`/`topP`/`topK`.
+5. `/api/public-config` returns the normalized value as `guestModel` (or
+   `null` when guest mode is disabled or the value is missing/invalid). The
+   app shows it as "Guest model: …" under the model selector in Guest mode.
+   It is the model the server is configured to request, not proof of the
+   exact model version Google served.
+6. Visitors' BYOK model selection is separate: it is stored in their browser
+   and never affects the guest model.
+
+Official references (checked 2026-12-09; availability, limits and prices
+change, so re-check before relying on them):
+[deprecations](https://aistudio.google.com/docs/deprecations),
+[pricing](https://aistudio.google.com/docs/pricing),
+[gemini-3.5-flash-lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite),
+[thinking levels](https://aistudio.google.com/docs/thinking).
 
 ## 4. Create a Cloudflare Turnstile widget
 
@@ -115,6 +152,12 @@ after completing steps 2–10.
 
 ## 12. Configure Google API quotas and billing alerts
 
+Guest Access runs on **your** Google project. Whether it stays within a free
+tier depends on that project (its billing setup, location and the model you
+chose) and on Google's current terms; it can incur costs for you. Free-tier
+availability is not guaranteed — check your project in Google AI Studio
+and the [pricing page](https://aistudio.google.com/docs/pricing).
+
 Before enabling Guest Access for real traffic:
 
 1. In Google Cloud Console, set a budget alert on the project tied to
@@ -177,9 +220,10 @@ After running `npm run build`:
   anywhere (Vite's client bundle never has access to these; they only exist
   as Cloudflare Pages environment variables read inside `functions/`, which
   run server-side and are never bundled into `dist/assets/*.js`).
-- Only `TURNSTILE_SITE_KEY` and `GUEST_DAILY_LIMIT` are intentionally
-  visible to the browser, and only via the runtime `/api/public-config`
-  response — never hardcoded into the built JS/HTML.
+- Only `TURNSTILE_SITE_KEY`, `GUEST_DAILY_LIMIT` and the normalized
+  `GEMINI_GUEST_MODEL` ID (as `guestModel`) are intentionally visible to the
+  browser, and only via the runtime `/api/public-config` response — never
+  hardcoded into the built JS/HTML.
 - If you ever add a new environment variable, remember: anything prefixed
   for Vite's client build (`VITE_*` in `import.meta.env`) would be publicly
   bundled — none of the guest/Turnstile/analytics secrets should ever be

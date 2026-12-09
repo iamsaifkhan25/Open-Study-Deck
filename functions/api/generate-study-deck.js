@@ -3,7 +3,13 @@
    Guest (no-API-key) study deck generation. The server uses its own Gemini
    credential (context.env.GEMINI_API_KEY) and a server-controlled model
    (context.env.GEMINI_GUEST_MODEL) — the browser cannot choose either, nor
-   can it influence the output-token budget or retry behaviour.
+   can it influence the output-token budget, thinking settings, or retry
+   behaviour. Any such fields in the request body are ignored.
+
+   GEMINI_GUEST_MODEL must be an explicit model ID (recommended:
+   gemini-3.5-flash-lite). It is trimmed and validated before use; there is
+   no default, no "latest" alias substitution, no model discovery and no
+   cross-model fallback — both attempts below use the same configured model.
 
    Flow: validate input -> verify Turnstile -> check daily quota -> call
    Gemini (with at most one internal compact retry for length-driven
@@ -30,6 +36,12 @@ import {
   ALLOWED_IMAGE_MIME_TYPES,
   MAX_GUEST_IMAGE_BYTES
 } from '../../shared/study-config.js';
+import { normalizeGuestModelId } from '../../shared/gemini-models.js';
+import {
+  buildRestGenerateContentBody,
+  extractCandidateText,
+  extractCandidateFinishReason
+} from '../../shared/gemini-request.js';
 import { guestErrorResponse, SAFE_JSON_HEADERS } from '../_lib/errors.js';
 import { verifyTurnstileToken } from '../_lib/turnstile.js';
 import { getQuotaKey, readGuestUsage, incrementGuestUsage } from '../_lib/quota.js';
@@ -70,9 +82,11 @@ export async function onRequestPost(context) {
       return guestErrorResponse('GUEST_MODE_DISABLED');
     }
 
-    if (!env.GEMINI_API_KEY || !env.GEMINI_GUEST_MODEL) {
-      // Fail clearly rather than silently choosing a fallback model.
-      console.error('generate-study-deck: SERVER_CONFIGURATION_ERROR — missing GEMINI_API_KEY or GEMINI_GUEST_MODEL');
+    const guestModel = normalizeGuestModelId(env.GEMINI_GUEST_MODEL);
+    if (!env.GEMINI_API_KEY || !guestModel) {
+      // Fail clearly rather than silently choosing a fallback model. The
+      // configured value itself is not logged.
+      console.error('generate-study-deck: SERVER_CONFIGURATION_ERROR — missing GEMINI_API_KEY, or missing/invalid GEMINI_GUEST_MODEL');
       return guestErrorResponse('SERVER_CONFIGURATION_ERROR');
     }
 
@@ -101,6 +115,8 @@ export async function onRequestPost(context) {
       return guestErrorResponse('INVALID_INPUT');
     }
 
+    // Only these fields are read. Client-supplied model, key, thinking,
+    // token-budget or retry fields are ignored.
     const { mode, inputType, text, image, subjectContext, turnstileToken } = body;
 
     if (!isValidStudyMode(mode)) {
@@ -173,7 +189,7 @@ export async function onRequestPost(context) {
 
     const geminiResult = await generateGuestDeck({
       apiKey: env.GEMINI_API_KEY,
-      model: env.GEMINI_GUEST_MODEL,
+      model: guestModel,
       contentPart,
       mode,
       safeSubjectContext,
@@ -182,7 +198,7 @@ export async function onRequestPost(context) {
     });
 
     // Safe diagnostic metadata only — never prompt/source/generated content.
-    console.log(`generate-study-deck: mode=${mode} ok=${geminiResult.ok} completion=${geminiResult.completion || 'n/a'} retried=${geminiResult.retried}`);
+    console.log(`generate-study-deck: model=${guestModel} mode=${mode} ok=${geminiResult.ok} completion=${geminiResult.completion || 'n/a'} retried=${geminiResult.retried}`);
 
     if (!geminiResult.ok) {
       return guestErrorResponse(geminiResult.code);
@@ -305,23 +321,10 @@ async function generateGuestDeck({ apiKey, model, contentPart, mode, safeSubject
 // finishReason } for anything that got a normal candidate response — content
 // classification (empty/truncated/malformed/valid) happens one level up.
 async function fetchGeminiOnce({ apiKey, model, contentPart, modeConfig, maxOutputTokens }) {
-  const { schema, systemInstruction, userPrompt } = modeConfig;
-
-  const requestBody = {
-    systemInstruction: { parts: [{ text: systemInstruction }] },
-    contents: [{ role: 'user', parts: [contentPart, { text: userPrompt }] }],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      // Match the BYOK client (app.js), which uses the SDK's
-      // `responseJsonSchema` field — the full-JSON-Schema field, not the
-      // older/stricter OpenAPI-subset `responseSchema` field. Using the
-      // wrong one here caused Gemini to reject these schemas with
-      // INVALID_ARGUMENT.
-      responseJsonSchema: schema,
-      temperature: 0.2,
-      maxOutputTokens
-    }
-  };
+  // Shared with the BYOK client: responseMimeType + responseJsonSchema,
+  // server-owned maxOutputTokens, the model's documented thinking level,
+  // and no deprecated sampling parameters.
+  const requestBody = buildRestGenerateContentBody({ model, contentPart, modeConfig, maxOutputTokens });
 
   let response;
   try {
@@ -382,11 +385,9 @@ async function fetchGeminiOnce({ apiKey, model, contentPart, modeConfig, maxOutp
     return { httpOk: true, text: null, finishReason: 'SAFETY' };
   }
 
-  const candidate = payload && Array.isArray(payload.candidates) && payload.candidates[0];
-  const finishReason = candidate && candidate.finishReason;
-  const parts = candidate && candidate.content && candidate.content.parts;
-  const textPart = Array.isArray(parts) ? parts.find(p => typeof p.text === 'string') : null;
-  const text = textPart ? textPart.text : null;
+  // Ordinary text parts combined in order; thought parts are ignored.
+  const finishReason = extractCandidateFinishReason(payload);
+  const text = extractCandidateText(payload);
 
   return { httpOk: true, text, finishReason };
 }

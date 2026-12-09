@@ -44,6 +44,45 @@ describe('public-config onRequestGet', () => {
     assert.ok(!raw.includes('super-secret'));
   });
 
+  test('exposes the normalized guest model when guest mode is enabled', async () => {
+    const res = await onRequestGet({
+      env: { GUEST_MODE_ENABLED: 'true', TURNSTILE_SITE_KEY: 'site-key', GEMINI_GUEST_MODEL: '  gemini-3.5-flash-lite \n' }
+    });
+    const body = await res.json();
+    assert.equal(body.guestModel, 'gemini-3.5-flash-lite');
+  });
+
+  test('guestModel is null when guest mode is disabled, even if a model is configured', async () => {
+    const res = await onRequestGet({ env: { GUEST_MODE_ENABLED: 'false', GEMINI_GUEST_MODEL: 'gemini-3.5-flash-lite' } });
+    const body = await res.json();
+    assert.equal(body.guestModel, null);
+  });
+
+  test('guestModel is null when the setting is missing or invalid', async () => {
+    for (const value of [undefined, '', '   ', 'models/gemini-3.5-flash-lite', 'gemini-3.5-flash-lite?key=abc', 'gemini 3.5']) {
+      const res = await onRequestGet({ env: { GUEST_MODE_ENABLED: 'true', TURNSTILE_SITE_KEY: 'k', GEMINI_GUEST_MODEL: value } });
+      const body = await res.json();
+      assert.equal(body.guestModel, null, String(value));
+    }
+  });
+
+  test('response contains only the expected non-secret fields', async () => {
+    const res = await onRequestGet({
+      env: {
+        GUEST_MODE_ENABLED: 'true',
+        TURNSTILE_SITE_KEY: 'site-key',
+        GEMINI_GUEST_MODEL: 'gemini-3.5-flash-lite',
+        GEMINI_API_KEY: 'super-secret-gemini-key',
+        TURNSTILE_SECRET_KEY: 'super-secret-turnstile-key',
+        RATE_LIMIT_SALT: 'super-secret-salt',
+        RAZORPAY_KEY_SECRET: 'super-secret-razorpay'
+      }
+    });
+    const raw = await res.text();
+    assert.ok(!raw.includes('super-secret'));
+    assert.deepEqual(Object.keys(JSON.parse(raw)).sort(), ['guestDailyLimit', 'guestModeEnabled', 'guestModel', 'turnstileSiteKey']);
+  });
+
   test('response has no-store cache headers', async () => {
     const res = await onRequestGet({ env: { GUEST_MODE_ENABLED: 'true' } });
     assert.equal(res.headers.get('Cache-Control'), 'no-store');
