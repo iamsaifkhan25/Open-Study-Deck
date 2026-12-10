@@ -43,7 +43,11 @@ function deferred() {
 // A controllable stand-in for document.startViewTransition: the update
 // callback runs on a microtask (as in browsers, after the old snapshot);
 // starting a new transition skips the active one.
-function createEnv({ dark = false, supported = true, reducedMotion = false, rect } = {}) {
+// `holdCallbacks`: transitions wait for the test to call startAnimation()
+// instead of running their update callback on the next microtask.
+// `media.reducedMotion` can be changed between presses.
+function createEnv({ dark = false, supported = true, reducedMotion = false, rect, holdCallbacks = false } = {}) {
+  const media = { reducedMotion };
   const animations = [];
   const transitions = [];
   const switchingDuringApply = [];
@@ -108,7 +112,7 @@ function createEnv({ dark = false, supported = true, reducedMotion = false, rect
         }
       };
       transitions.push(t);
-      queueMicrotask(() => { if (!t.done) t.startAnimation(); });
+      if (!holdCallbacks) queueMicrotask(() => { if (!t.done) t.startAnimation(); });
       return t;
     };
   }
@@ -116,7 +120,7 @@ function createEnv({ dark = false, supported = true, reducedMotion = false, rect
   const win = {
     innerWidth: 1000,
     innerHeight: 800,
-    matchMedia: (q) => ({ matches: q.includes('reduced-motion') ? reducedMotion : false })
+    matchMedia: (q) => ({ matches: q.includes('reduced-motion') ? media.reducedMotion : false })
   };
 
   const r = rect || { left: 900, top: 20, width: 40, height: 40 };
@@ -137,7 +141,7 @@ function createEnv({ dark = false, supported = true, reducedMotion = false, rect
   };
   const onChange = (isDark) => feedback.push(isDark);
 
-  return { doc, win, root, body, trigger, apply, onChange, saved, feedback, icons, animations, transitions, switchingDuringApply };
+  return { doc, win, root, body, trigger, apply, onChange, saved, feedback, icons, animations, transitions, switchingDuringApply, media };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -284,8 +288,8 @@ describe('animated reveal', () => {
     await flush();
     assert.equal(isDark(env), true);
     assert.equal(env.icons.dark, true);
-    assert.equal(env.saved[env.saved.length - 1], 'dark');
-    assert.deepEqual(env.feedback, [true, false, true], 'one feedback per press');
+    assert.deepEqual(env.saved, ['dark'], 'superseded presses write nothing');
+    assert.deepEqual(env.feedback, [true], 'feedback only for the press that took effect');
     assert.equal(env.root.classList.contains(THEME_REVEAL_ACTIVE_CLASS), false);
 
     // Button still works afterwards.
@@ -401,5 +405,86 @@ describe('clicks during a running reveal', () => {
     const env = createEnv({ supported: false });
     press(env);
     assert.equal(env.doc.listeners.length, 0);
+  });
+});
+
+describe('superseded requests (race regression)', () => {
+  test('an older held transition cannot override a newer instant switch', async () => {
+    const env = createEnv({ holdCallbacks: true });
+
+    // Press 1: request dark with a reveal; its update callback is held.
+    assert.equal(press(env), true);
+    const older = env.transitions[0];
+    assert.equal(older.callbackRan, false);
+    assert.equal(isDark(env), false);
+
+    // Press 2 under reduced motion: light applies instantly.
+    env.media.reducedMotion = true;
+    assert.equal(press(env), false);
+    assert.equal(isDark(env), false);
+    assert.equal(env.transitions.length, 1, 'instant path starts no transition');
+    assert.deepEqual(env.saved, ['light']);
+    assert.deepEqual(env.feedback, [false]);
+
+    // The older transition now runs its callback and finishes.
+    older.startAnimation();
+    await flush();
+    older.finish();
+    await flush();
+    await flush();
+
+    assert.equal(isDark(env), false, 'page stays light');
+    assert.equal(env.icons.dark, false, 'moon icon still shown');
+    assert.equal(env.saved[env.saved.length - 1], 'light', 'saved preference still light');
+    assert.ok(!env.saved.includes('dark'), 'dark was never written');
+    assert.deepEqual(env.feedback, [false], 'no stale dark feedback');
+    assert.equal(env.root.classList.contains(THEME_REVEAL_ACTIVE_CLASS), false);
+    assert.equal(env.root.style.props.size, 0);
+  });
+
+  test('after the race the next press starts from the page as shown', async () => {
+    const env = createEnv({ holdCallbacks: true });
+    press(env);
+    const older = env.transitions[0];
+    env.media.reducedMotion = true;
+    press(env);
+    older.startAnimation();
+    older.finish();
+    await flush();
+
+    env.media.reducedMotion = false;
+    assert.equal(press(env), true, 'next press requests dark again');
+    const next = env.transitions[1];
+    next.startAnimation();
+    await flush();
+    assert.equal(isDark(env), true);
+    next.finish();
+    await flush();
+    assert.equal(env.icons.dark, true);
+    assert.deepEqual(env.saved, ['light', 'dark']);
+    assert.deepEqual(env.feedback, [false, true]);
+    assert.equal(env.root.classList.contains(THEME_REVEAL_ACTIVE_CLASS), false);
+  });
+
+  test('a superseded held transition cannot touch a newer reveal', async () => {
+    const env = createEnv({ holdCallbacks: true });
+    press(env);                       // dark, held
+    assert.equal(press(env), false);  // skips the first; its callback runs now
+    assert.equal(env.transitions[0].done, true);
+    assert.deepEqual(env.saved, [], 'superseded callback applied nothing');
+    assert.deepEqual(env.feedback, []);
+    await flush();
+    assert.equal(env.root.classList.contains(THEME_REVEAL_ACTIVE_CLASS), true, 'newer reveal keeps its class');
+    assert.equal(env.root.style.props.size, 3, 'newer reveal keeps its properties');
+
+    const newer = env.transitions[1];
+    newer.startAnimation();
+    await flush();
+    newer.finish();
+    await flush();
+    assert.equal(isDark(env), false);
+    assert.deepEqual(env.saved, ['light']);
+    assert.deepEqual(env.feedback, [false]);
+    assert.equal(env.root.classList.contains(THEME_REVEAL_ACTIVE_CLASS), false);
   });
 });

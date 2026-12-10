@@ -175,7 +175,10 @@ function initSmoothScroll() {
     anchor.addEventListener('click', function (e) {
       e.preventDefault();
       const targetId = this.getAttribute('href');
-      const targetElement = document.querySelector(targetId);
+      // A bare "#" (e.g. the Analytics Preferences footer link) has no target.
+      if (!targetId || targetId === '#') return;
+      let targetElement = null;
+      try { targetElement = document.querySelector(targetId); } catch (err) { /* not a valid selector */ }
       
       if (targetElement) {
         targetElement.scrollIntoView({ behavior: 'smooth' });

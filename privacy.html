@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Privacy Policy | Open Study Deck</title>
   
-  <meta name="description" content="Read our privacy policy. Open Study Deck stores your decks and preferences in your browser with no account database. AI generation is sent to Google Gemini directly (BYOK) or via our protected guest gateway. Analytics is consent-based.">
+  <meta name="description" content="Read our privacy policy. Open Study Deck stores your decks and preferences in your browser with no account database. AI generation is sent to Google Gemini directly (BYOK) or via our protected guest gateway. You control Analytics from Analytics Preferences.">
 
   <link rel="canonical" href="https://openstudydeck.com/privacy">
   <meta name="robots" content="index, follow">
@@ -130,13 +130,14 @@
           <hr class="card-divider">
 
           <h3 class="settings-card-title">7. Cookies &amp; Analytics</h3>
-          <p class="settings-card-text">Open Study Deck uses consent-based Google Analytics (measurement ID G-LTBKKM734X) to understand aggregate product usage, such as which study modes are used and whether generation succeeds. It is implemented with a Basic Consent Mode approach:</p>
+          <p class="settings-card-text">Open Study Deck can use Google Analytics (measurement ID G-LTBKKM734X) to understand aggregate product usage, such as which study modes are used and whether generation succeeds. No consent banner appears automatically; the "Analytics Preferences" link in the site footer opens the controls at any time and shows whether Analytics is currently on.</p>
           <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
-            <li>Analytics is not loaded and no request is sent to Google until you click "Allow Analytics" on the consent banner shown on your first visit.</li>
-            <li>If you decline (or take no action), Analytics stays unloaded and no Analytics cookies or requests occur.</li>
-            <li>When enabled, Analytics is limited to ordinary page-view and product-event measurement. We do not enable advertising features, Google Signals, or personalized-advertising signals, and we do not create a user ID.</li>
-            <li>Study content, generated answers, API keys, filenames, deck titles, subject context, pasted text, image data, email addresses, donation messages, and raw error messages are never intentionally sent as analytics data. Custom events use only controlled values like a study mode name or a generic failure category.</li>
-            <li>You can change your decision at any time via the "Analytics Preferences" link in the site footer. Declining after previously allowing Analytics stops future events and attempts to remove first-party Google Analytics cookies from your browser.</li>
+            <li>By default, Analytics is off: it is not loaded, and no Analytics cookies or requests occur, unless you click "Allow Analytics" in Analytics Preferences.</li>
+            <li>The site operator can configure a deployment to load Analytics when a page opens, before you make a choice. Where that is enabled, Analytics Preferences says Analytics is on, and you can turn it off there at any time.</li>
+            <li>A saved "Decline" always takes precedence: Analytics is not loaded and no Analytics events are sent, whatever the deployment's configuration.</li>
+            <li>When enabled, Analytics is limited to ordinary page-view and product-event measurement. We do not enable advertising features, Google Signals, or personalized-advertising signals, and we do not create a user ID. The page address is reported without its query string or fragment.</li>
+            <li>Study content, generated answers, API keys, filenames, deck titles, subject context, pasted text, image data, email addresses, donation messages, and raw error messages are never intentionally sent as analytics data. Custom events come from a fixed list and carry only controlled values like a study mode name or a generic failure category.</li>
+            <li>You can change your decision at any time via the "Analytics Preferences" link in the site footer. Declining after Analytics has loaded stops future events and attempts to remove first-party Google Analytics cookies from your browser.</li>
           </ul>
 
           <hr class="card-divider">
@@ -155,7 +156,7 @@
           <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
             <li><strong>Google Gemini API:</strong> processes the text/images and, in BYOK mode, your API key, to generate study decks. Governed by Google's terms and privacy policy.</li>
             <li><strong>Cloudflare (Pages Functions, KV, Turnstile):</strong> hosts the Guest Access and payment-verification gateways, temporarily stores hashed guest-quota records, verifies Turnstile challenges, and may retain ordinary Function logs including the limited donation workflow fields described in Section 8.</li>
-            <li><strong>Google Analytics:</strong> aggregate product analytics, loaded only after you grant consent. See Section 7.</li>
+            <li><strong>Google Analytics:</strong> aggregate product analytics, loaded only if you allow it or the deployment is configured to load it and you have not declined. See Section 7.</li>
             <li><strong>FormSubmit:</strong> forwards Contact page submissions (name, email, message) to the developer's inbox.</li>
             <li><strong>Razorpay:</strong> hosts checkout, processes payment information for voluntary donations, and retains the authoritative order and transaction record under its applicable terms and privacy policy.</li>
             <li><strong>Google Fonts:</strong> serves the Inter and JetBrains Mono webfonts used across the site.</li>

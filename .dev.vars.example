@@ -37,3 +37,9 @@ ALLOWED_ORIGINS=http://localhost:5173,https://openstudydeck.com,https://www.open
 # Not secret. Must be a safe integer between 256 and 16384 — any missing or
 # out-of-range value falls back to the mode-aware default automatically.
 # GEMINI_GUEST_MAX_OUTPUT_TOKENS=6144
+
+# Optional, build-time. Loads Google Analytics on page load for visitors who
+# have not made a choice. Only the exact value "true" enables it; a saved
+# Decline always wins. Default (unset): Analytics stays off until a visitor
+# allows it in Analytics Preferences. See README "Analytics".
+# VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=false

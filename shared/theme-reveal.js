@@ -19,8 +19,8 @@
    Each page keeps its own initialization, storage key, icons and feedback;
    it passes them in as `apply(isDark)` (sync page state: class, icons,
    saved preference) and optional `onChange(isDark)` (feedback, once per
-   press). Only the light/dark mode is handled here — never the studio's
-   named card themes.
+   press that takes effect). Only the light/dark mode is handled here —
+   never the studio's named card themes.
 
    The `document` and `window` objects are injectable so the orchestration
    can be tested without a browser.
@@ -71,10 +71,16 @@ export function canAnimateThemeChange(doc, win) {
   return true;
 }
 
-// The dark state the most recent press asked for while a switch is still
-// in flight, so rapid presses alternate correctly even before an earlier
-// transition has applied its change. Per document.
-const pendingTargets = new WeakMap();
+// The most recent press per document: { id, target, settled }. Every press
+// gets a unique id, and only the press holding the latest id may change the
+// page, icons, saved preference or feedback. The record is kept after it
+// settles, so a delayed update callback or `finished` handler from an older,
+// superseded press (for example one overtaken by an instant switch under
+// reduced motion) can never take control again. Comparing light/dark values
+// would not be enough: an older press can request the same value a newer one
+// has already undone.
+const latestRequests = new WeakMap();
+let requestSeq = 0;
 const activeTransitions = new WeakMap();
 const forwardedTriggers = new WeakMap();
 
@@ -122,13 +128,19 @@ function applyWithoutTransitions(doc, apply, isDark) {
 
 // Toggles light/dark from `trigger`. Returns the new dark state.
 export function toggleThemeWithReveal({ trigger, apply, onChange, doc = document, win = window }) {
-  const base = pendingTargets.has(doc) ? pendingTargets.get(doc) : isDarkNow(doc);
+  // While a press is in flight its requested state is the base, so rapid
+  // presses alternate correctly before an earlier transition has applied.
+  const previous = latestRequests.get(doc);
+  const base = previous && !previous.settled ? previous.target : isDarkNow(doc);
   const target = !base;
-  pendingTargets.set(doc, target);
+  const request = { id: ++requestSeq, target, settled: false };
+  latestRequests.set(doc, request);
+  const isCurrent = () => latestRequests.get(doc) === request;
 
   let applied = false;
   const commit = () => {
-    if (applied) return;
+    // A superseded press must not touch anything; the newer one owns state.
+    if (applied || !isCurrent()) return;
     applyWithoutTransitions(doc, apply, target);
     applied = true;
     if (typeof onChange === 'function') {
@@ -137,15 +149,14 @@ export function toggleThemeWithReveal({ trigger, apply, onChange, doc = document
   };
 
   // Whatever happens to the transition, page, icons and saved preference
-  // end on the latest requested state.
+  // end on the latest requested state. Only the latest press settles.
   const settle = () => {
+    if (!isCurrent()) return;
     if (!applied) {
       try { commit(); } catch (err) { /* reported below via resync */ }
     }
-    if (pendingTargets.get(doc) === target) {
-      pendingTargets.delete(doc);
-      if (isDarkNow(doc) !== target) applyWithoutTransitions(doc, apply, target);
-    }
+    request.settled = true;
+    if (isDarkNow(doc) !== target) applyWithoutTransitions(doc, apply, target);
   };
 
   if (!trigger || !canAnimateThemeChange(doc, win)) {
@@ -178,7 +189,11 @@ export function toggleThemeWithReveal({ trigger, apply, onChange, doc = document
     root.classList.add(THEME_REVEAL_ACTIVE_CLASS);
     transition = doc.startViewTransition(commit);
   } catch (err) {
-    root.classList.remove(THEME_REVEAL_ACTIVE_CLASS);
+    // Leave the reveal styles to a transition that is still running.
+    if (!activeTransitions.has(doc)) {
+      root.classList.remove(THEME_REVEAL_ACTIVE_CLASS);
+      for (const name of REVEAL_PROPERTIES) root.style.removeProperty(name);
+    }
     commit();
     settle();
     return target;
