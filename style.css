@@ -3274,6 +3274,42 @@ body.dark-mode {
   --bg-page-grid-dots: rgba(56, 189, 248, 0.04);
 }
 
+/* ==========================================================================
+   LIGHT / DARK CIRCULAR REVEAL (shared/theme-reveal.js)
+   Active only while the sun/moon toggle runs its view transition: the new
+   theme snapshot is clipped to a circle that grows from the toggle button
+   centre (--theme-reveal-x/y) to the farthest viewport corner
+   (--theme-reveal-r); the old theme stays visible outside it. The default
+   snapshot crossfade and blend mode are disabled only here.
+   ========================================================================== */
+html.theme-reveal-active::view-transition-old(root),
+html.theme-reveal-active::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.theme-reveal-active::view-transition-new(root) {
+  animation: theme-reveal 400ms ease-out both;
+}
+
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0px at var(--theme-reveal-x) var(--theme-reveal-y));
+  }
+  to {
+    clip-path: circle(var(--theme-reveal-r) at var(--theme-reveal-x) var(--theme-reveal-y));
+  }
+}
+
+/* Applied for a single frame while the palette class changes, so
+   backgrounds, text and borders switch together instead of fading. */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
 /* Specific component overrides for dark mode */
 body.dark-mode .settings-card,
 body.dark-mode .modal-card,
