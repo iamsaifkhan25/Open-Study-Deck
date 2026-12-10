@@ -21,6 +21,7 @@ import {
   formatGuestModelNote
 } from './shared/gemini-models.js';
 import { generateByokDeck } from './shared/byok-generation.js';
+import { toggleThemeWithReveal } from './shared/theme-reveal.js';
 import { validateApiKeyFormat } from './shared/api-key-validation.js';
 import { mapByokErrorToFailure } from './shared/byok-error-mapping.js';
 import {
@@ -1977,29 +1978,27 @@ function initThemeToggle() {
     savedThemeMode = prefersDark ? 'dark' : 'light';
   }
   
-  if (savedThemeMode === 'dark') {
-    document.body.classList.add('dark-mode');
-    sunIcon.style.display = 'block';
-    moonIcon.style.display = 'none';
-  } else {
-    document.body.classList.remove('dark-mode');
-    sunIcon.style.display = 'none';
-    moonIcon.style.display = 'block';
-  }
+  // Page class and icons for a given mode.
+  const applyThemeMode = (isDark) => {
+    document.body.classList.toggle('dark-mode', isDark);
+    sunIcon.style.display = isDark ? 'block' : 'none';
+    moonIcon.style.display = isDark ? 'none' : 'block';
+  };
+
+  // Initial load: applied instantly, no reveal.
+  applyThemeMode(savedThemeMode === 'dark');
   
   themeToggleBtn.addEventListener('click', () => {
-    const isDark = document.body.classList.toggle('dark-mode');
-    if (isDark) {
-      localStorage.setItem('openstudydeck_theme_mode', 'dark');
-      sunIcon.style.display = 'block';
-      moonIcon.style.display = 'none';
-      showToast('Dark mode enabled', 'success', 1500);
-    } else {
-      localStorage.setItem('openstudydeck_theme_mode', 'light');
-      sunIcon.style.display = 'none';
-      moonIcon.style.display = 'block';
-      showToast('Light mode enabled', 'success', 1500);
-    }
+    toggleThemeWithReveal({
+      trigger: themeToggleBtn,
+      apply: (isDark) => {
+        applyThemeMode(isDark);
+        localStorage.setItem('openstudydeck_theme_mode', isDark ? 'dark' : 'light');
+      },
+      onChange: (isDark) => {
+        showToast(isDark ? 'Dark mode enabled' : 'Light mode enabled', 'success', 1500);
+      }
+    });
   });
 }
 

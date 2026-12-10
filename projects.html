@@ -442,6 +442,7 @@
 
   <script type="module">
     import { initRazorpayDonationFlow } from './shared/razorpay-donations.js';
+    import { toggleThemeWithReveal } from './shared/theme-reveal.js';
 
     // Theme setup and toggle
     const themeBtn = document.getElementById('theme-toggle-btn');
@@ -462,10 +463,14 @@
     updateIcons();
 
     themeBtn.addEventListener('click', () => {
-      document.body.classList.toggle('dark-mode');
-      const isDark = document.body.classList.contains('dark-mode');
-      localStorage.setItem('theme', isDark ? 'dark' : 'light');
-      updateIcons();
+      toggleThemeWithReveal({
+        trigger: themeBtn,
+        apply: (isDark) => {
+          document.body.classList.toggle('dark-mode', isDark);
+          localStorage.setItem('theme', isDark ? 'dark' : 'light');
+          updateIcons();
+        }
+      });
     });
 
     initRazorpayDonationFlow();

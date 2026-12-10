@@ -183,11 +183,22 @@
 
     updateIcons();
 
-    themeBtn.addEventListener('click', () => {
-      document.body.classList.toggle('dark-mode');
-      const isDark = document.body.classList.contains('dark-mode');
-      localStorage.setItem('theme', isDark ? 'dark' : 'light');
-      updateIcons();
+  </script>
+  <script type="module">
+    import { toggleThemeWithReveal } from './shared/theme-reveal.js';
+
+    // Initialization stays in the classic script above; this only handles
+    // presses, revealing the new theme from the button where supported.
+    const themeToggle = document.getElementById('theme-toggle-btn');
+    themeToggle.addEventListener('click', () => {
+      toggleThemeWithReveal({
+        trigger: themeToggle,
+        apply: (isDark) => {
+          document.body.classList.toggle('dark-mode', isDark);
+          localStorage.setItem('theme', isDark ? 'dark' : 'light');
+          updateIcons();
+        }
+      });
     });
   </script>
 </body>
