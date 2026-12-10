@@ -15,7 +15,7 @@ Built after noticing students manually creating study notes with AI tools. Open 
 1.  **Guest Access (no API key required):** Generate a limited number of study decks per day without any setup. Requests are routed through an Open Study Deck Cloudflare Function to a shared Gemini credential, protected by Cloudflare Turnstile. Open Study Deck does not retain your submitted content or generated decks.
 2.  **Bring Your Own Key (BYOK):** For additional quota, use your own Google Gemini API key. Generation requests go directly from your browser to Google; usage is subject to your own Google AI project's quota, rate limits, and billing.
 3.  **Browser-First, No Account Database:** No signup, no user authentication, and no Open Study Deck backend database for your decks. Your study deck history and preferences are stored in your browser's `localStorage`. In BYOK mode, your Gemini API key is stored in `sessionStorage` by default (cleared when the tab/session ends) unless you opt in to "Remember this key on this device," which stores it in `localStorage` instead — it is sent from your browser directly to Google, never to an Open Study Deck server.
-4.  **Consent-Based Google Analytics:** Aggregate product analytics only loads after you explicitly allow it via the consent banner. Study content, generated answers, and API keys are never sent as analytics data.
+4.  **Opt-In Google Analytics by Default:** No consent banner appears. Aggregate product analytics stays off until you allow it in **Analytics Preferences** (footer link), unless the deployment is explicitly configured to load it (see [Analytics](#-analytics)). A saved Decline always keeps it off. Study content, generated decks, API keys, and personal data are never sent as analytics data.
 5.  **High-Fidelity presentation:** Clean, content-aware container cards with responsive typographic scales, rounded shapes, and stacked shadow levels.
 6.  **Four Visual study Modes:**
     *   **Summarize:** Outputs structured bullet highlights with bold concepts and a highlighted core takeaway box.
@@ -69,6 +69,21 @@ Guest Access and BYOK choose their models independently.
 *   Thinking levels: <https://aistudio.google.com/docs/thinking>
 *   Sampling-parameter deprecation: <https://aistudio.google.com/docs/whats-new-gemini-3.6.md>, <https://aistudio.google.com/docs/whats-new-gemini-3.8.md>
 
+## 📊 Analytics
+
+`analytics-consent.js` is loaded on every page. It holds the only Google tag initializer and the **Analytics Preferences** controls, opened from the footer link. No consent banner appears automatically.
+
+| Visitor's saved choice | `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT` unset (default) | `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true` |
+|---|---|---|
+| None | Off: no request, cookies, or events | gtag.js loads once on page load |
+| Allow | Loads once on page load | Loads once on page load |
+| Decline | Off | Off (Decline always wins) |
+
+*   **Turning on direct loading:** set `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true` as a **build** environment variable (Cloudflare Pages: Settings → Variables and Secrets, for Production and/or Preview), then redeploy. Only the exact value `true` enables it. It is read at build time, so changing it needs a new build. Check whether your visitors' jurisdictions require prior consent before enabling it.
+*   Analytics Preferences shows the current status and lets visitors Allow or Decline at any time. Declining after the tag has loaded stops further events, sets Google's `ga-disable` flag, and attempts to remove first-party `_ga` cookies.
+*   Advertising features stay off: Consent Mode defaults deny `ad_storage`, `ad_user_data`, and `ad_personalization`; Google Signals and ad personalization signals are disabled.
+*   Only the existing aggregate events are sent (`study_mode_selected`, `theme_selected`, `input_mode_selected`, `generation_started`, `generation_succeeded`, `generation_failed`, `guest_quota_exhausted`, `deck_exported`), with allow-listed parameters whose values must be short identifiers. The page URL is reported without its query string or fragment. Study content, generated decks, API keys, and personal data are never included.
+
 ---
 
 ## 🛠️ Tech Stack
@@ -79,7 +94,7 @@ Guest Access and BYOK choose their models independently.
 *   **Bot Protection:** Cloudflare Turnstile for guest generation and donation order creation.
 *   **Guest Quota:** Cloudflare KV (`GUEST_USAGE`), storing only a salted hash of IP + date, never the raw IP.
 *   **Donations:** Razorpay Standard Checkout with Cloudflare Pages Functions for order creation, server-side payment confirmation, and signed webhook tracking. Razorpay remains the payment ledger; no payment database is required.
-*   **Analytics:** Consent-gated Google Analytics (`analytics-consent.js`), never loaded before explicit opt-in.
+*   **Analytics:** Google Analytics 4 via one shared initializer (`analytics-consent.js`); off until opted in unless `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true`.
 *   **Export Pipeline:** `html2canvas-pro` for rendering CSS box models and complex borders.
 *   **Storage:** HTML5 LocalStorage & SessionStorage.
 
@@ -125,7 +140,7 @@ Open Study Deck uses a privacy-conscious, browser-first architecture. Your libra
 *   Open Study Deck does not operate an account database or a cloud database for your decks.
 *   **Guest Access:** your text/image is sent from your browser to an Open Study Deck Cloudflare Function, which forwards it to Gemini using a shared server-side credential and returns the result. Nothing is intentionally retained. A salted hash of your IP + date is stored temporarily in Cloudflare KV only to enforce a daily quota — never your raw IP.
 *   **BYOK:** your API key is stored in `sessionStorage` by default, or in `localStorage` only if you opt in via "Remember this key on this device." Your key and content are sent directly from your browser to Google Gemini; Open Study Deck never sees or proxies that request.
-*   Google Analytics is consent-based and never loads before you explicitly allow it. No study content, generated answers, or credentials are ever sent as analytics data.
+*   Google Analytics stays off until you allow it in Analytics Preferences, unless the deployment sets `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true`; a saved Decline always prevents loading. No study content, generated decks, credentials, or personal data are ever sent as analytics data.
 *   PNG exports are rendered programmatically inside your browser DOM (client-side canvas screenshotting).
 *   The contact form and donation flow send data to FormSubmit and Razorpay respectively. Open Study Deck stores no payment database; payment state is verified server-side and Razorpay remains the durable ledger. See the [Privacy Policy](https://openstudydeck.com/privacy) for details.
 *   AI-generated content can be inaccurate; verify anything important before academic use.

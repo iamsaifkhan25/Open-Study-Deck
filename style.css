@@ -3104,7 +3104,9 @@ body.dark-mode .fullscreen-modal-body {
 }
 
 /* ==========================================================================
-   ANALYTICS CONSENT BANNER
+   ANALYTICS PREFERENCES PANEL
+   Opened only from the footer "Analytics Preferences" link; never shown
+   automatically.
    ========================================================================== */
 .analytics-consent-banner {
   position: fixed;
@@ -3122,6 +3124,7 @@ body.dark-mode .fullscreen-modal-body {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-l4);
   padding: var(--space-md) var(--space-lg);
+  padding-right: calc(var(--space-lg) + 24px);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -3157,6 +3160,39 @@ body.dark-mode .fullscreen-modal-body {
   font-weight: 500;
 }
 
+.analytics-consent-status {
+  color: var(--text-ink);
+  font-weight: 500;
+}
+
+.analytics-consent-close {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-md, 8px);
+  background: transparent;
+  color: var(--text-body);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.analytics-consent-close:hover {
+  background: var(--border-hairline);
+  color: var(--text-ink);
+}
+
+.analytics-consent-close:focus-visible {
+  outline: 2px solid var(--ds-blue);
+  outline-offset: 2px;
+}
+
 .analytics-consent-actions {
   display: flex;
   gap: var(--space-sm);
@@ -3175,6 +3211,7 @@ body.dark-mode .fullscreen-modal-body {
     right: var(--space-xs);
     bottom: var(--space-xs);
     padding: var(--space-md);
+    padding-right: calc(var(--space-md) + 24px);
   }
   .analytics-consent-actions {
     flex-direction: column-reverse;
