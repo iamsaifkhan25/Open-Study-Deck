@@ -14,9 +14,9 @@
     "preview": "vite preview",
     "test": "node --test tests/*.test.js",
     "deploy:manual": "npx wrangler pages deploy ./dist --project-name openstudydeck --branch master",
-    "test:e2e": "playwright test",
-    "test:visual": "playwright test e2e/visual.spec.js",
-    "test:visual:update": "playwright test e2e/visual.spec.js --update-snapshots",
+    "test:e2e": "playwright test --project=desktop --project=mobile",
+    "test:visual": "playwright test --project=visual-desktop --project=visual-mobile",
+    "test:visual:update": "playwright test --project=visual-desktop --project=visual-mobile --update-snapshots",
     "lighthouse": "node scripts/lighthouse.mjs"
   },
   "devDependencies": {

@@ -3,12 +3,19 @@
 // every network call to Google, Cloudflare and our /api mocked in the page,
 // so no keys or live services are needed.
 //
-//   npm run test:e2e                 all browser tests
-//   npm run test:visual              screenshot tests only
+//   npm run test:e2e                 functional browser tests (any machine)
+//   npm run test:visual              screenshot tests
 //   npm run test:visual:update       re-record screenshot baselines
+//
+// Screenshot baselines are recorded on CI's Ubuntu runner, because text
+// anti-aliasing differs slightly between machines. On another OS the
+// visual projects will report small diffs; re-record baselines with the
+// "Update screenshots" workflow (.github/workflows/update-screenshots.yml).
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = Number(process.env.E2E_PORT || 4173);
+const DESKTOP = { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 };
+const MOBILE = { ...devices['Pixel 7'] };
 
 export default defineConfig({
   testDir: './e2e',
@@ -16,7 +23,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
-  // One baseline per project, shared across operating systems.
+  // One baseline per project, with no OS suffix: CI's render is the reference.
   snapshotPathTemplate: '{testDir}/__screenshots__/{testFileName}/{arg}-{projectName}{ext}',
   expect: {
     toHaveScreenshot: {
@@ -37,8 +44,10 @@ export default defineConfig({
     timezoneId: 'UTC'
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } }
+    { name: 'desktop', testIgnore: /visual\.spec/, use: DESKTOP },
+    { name: 'mobile', testIgnore: /visual\.spec/, use: MOBILE },
+    { name: 'visual-desktop', testMatch: /visual\.spec/, use: DESKTOP },
+    { name: 'visual-mobile', testMatch: /visual\.spec/, use: MOBILE }
   ],
   webServer: {
     command: `npm run build && npx vite preview --port ${PORT} --strictPort --host 127.0.0.1`,

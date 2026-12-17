@@ -139,12 +139,14 @@ For production-parity Cloudflare testing, see `docs/CLOUDFLARE_GUEST_AI_SETUP.md
 | Command | What it checks |
 |---|---|
 | `npm test` | Unit and integration tests (Node test runner): prompts, validation, the guest function and its SSE stream, BYOK streaming, partial-JSON parsing, exports, library, review scheduler, analytics allow-list. |
-| `npm run test:e2e` | Browser tests with Playwright against the production build: guest mode (streaming, quota, Turnstile, errors, fallbacks), BYOK streaming, review analytics, plus the screenshot tests. Every external service is mocked. |
-| `npm run test:visual` | Screenshot tests only: key screens in light and dark, desktop and mobile, and each card theme. Baselines are in `e2e/__screenshots__/`. |
-| `npm run test:visual:update` | Re-records the baselines after an intended design change. Review the image diffs before committing. |
+| `npm run test:e2e` | Browser tests with Playwright against the production build: guest mode (streaming, quota, Turnstile, errors, fallbacks), BYOK streaming, review analytics. Every external service is mocked. |
+| `npm run test:visual` | Screenshot tests: key screens in light and dark, desktop and mobile, each card theme, and the mid-stream preview. Baselines are in `e2e/__screenshots__/`. |
+| `npm run test:visual:update` | Re-records the baselines locally. |
 | `npm run lighthouse` | Builds, serves and audits five pages on mobile and desktop. Fails below the budgets in `scripts/lighthouse.mjs`; reports go to `reports/lighthouse/`. Set `LH_URL` to audit a deployed site. |
 
 The first time, install a browser with `npx playwright install chromium`. CI (`.github/workflows/ci.yml`) runs all of these on every push and pull request.
+
+Screenshot baselines are recorded on GitHub's Ubuntu runner, which CI compares against. Text anti-aliasing differs slightly between machines, so on macOS or Windows `npm run test:visual` reports small diffs even when nothing changed. After an intended design change, run the **Update screenshots** workflow from the Actions tab, download its `screenshot-baselines` artifact into `e2e/__screenshots__/`, check the images and commit them.
 
 ---
 
