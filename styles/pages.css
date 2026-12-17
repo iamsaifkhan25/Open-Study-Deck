@@ -279,3 +279,11 @@
 .launch-soon-badge {
   align-self: center;
 }
+
+.page-container-wide {
+  max-width: 860px;
+}
+
+.support-options-wide {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
