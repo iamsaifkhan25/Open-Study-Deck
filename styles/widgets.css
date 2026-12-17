@@ -1,0 +1,251 @@
+/* ==========================================================================
+   WIDGETS
+   Components injected by standalone scripts (analytics-consent.js,
+   back-to-top.js, razorpay-donations.js, shared/theme-reveal.js).
+   Their class names are part of those scripts' contract — keep them.
+   ========================================================================== */
+
+/* --- Analytics preferences panel ----------------------------------------- */
+.analytics-consent-banner {
+  position: fixed;
+  inset: auto var(--space-4) var(--space-4);
+  z-index: calc(var(--z-header) + 10);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-4) calc(var(--space-6) + 24px) var(--space-4) var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  animation: toast-in var(--dur) var(--ease-out) both;
+}
+
+.page-home .analytics-consent-banner {
+  bottom: calc(var(--space-4) + 64px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 900px) {
+  .page-home .analytics-consent-banner { bottom: var(--space-4); }
+}
+
+.analytics-consent-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.analytics-consent-link {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.analytics-consent-status {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.analytics-consent-close {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.analytics-consent-close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.analytics-consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.analytics-consent-btn {
+  min-width: 130px;
+}
+
+@media (max-width: 600px) {
+  .analytics-consent-banner {
+    inset-inline: var(--space-2);
+    padding: var(--space-4) calc(var(--space-4) + 24px) var(--space-4) var(--space-4);
+  }
+  .analytics-consent-actions { flex-direction: column-reverse; }
+  .analytics-consent-btn { width: 100%; }
+}
+
+/* --- Back to top ---------------------------------------------------------- */
+.back-to-top-btn {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: var(--z-sticky);
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-md), inset 0 0 0 1px var(--border);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(12px) scale(0.9);
+  transition: opacity var(--dur), transform var(--dur) var(--ease-out), visibility var(--dur);
+}
+
+.back-to-top-btn.visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.back-to-top-btn:hover {
+  transform: scale(1.06);
+}
+
+.back-to-top-btn .progress-circle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.back-to-top-btn .progress-circle-bg {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 3px;
+}
+
+.back-to-top-btn .progress-circle-bar {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-dasharray: 138.23; /* 2πr, r = 22 */
+  stroke-dashoffset: 138.23;
+  transition: stroke-dashoffset 0.1s ease;
+}
+
+.back-to-top-btn .arrow-icon {
+  position: relative;
+  display: flex;
+  color: var(--text);
+}
+
+.back-to-top-btn .arrow-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* On the home page the mobile tab bar owns the bottom edge */
+@media (max-width: 899px) {
+  .page-home .back-to-top-btn { display: none; }
+  .back-to-top-btn { right: var(--space-4); bottom: var(--space-4); }
+}
+
+/* --- Support (donation) options ------------------------------------------ */
+.support-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-2);
+}
+
+.support-option-card {
+  position: relative;
+  cursor: pointer;
+}
+
+.support-option-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.support-option-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  text-align: center;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast), background-color var(--dur-fast);
+}
+
+.support-option-content:hover {
+  border-color: var(--border-strong);
+}
+
+.support-option-card input:checked + .support-option-content {
+  border-color: var(--text);
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px var(--text);
+}
+
+.support-option-card input:focus-visible + .support-option-content {
+  box-shadow: var(--ring);
+}
+
+.support-emoji {
+  font-size: 1.375rem;
+}
+
+.support-tier-name {
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.support-tier-price {
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+/* --- Light/dark circular reveal (shared/theme-reveal.js) ----------------- */
+html.theme-reveal-active::view-transition-old(root),
+html.theme-reveal-active::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.theme-reveal-active::view-transition-new(root) {
+  animation: theme-reveal 400ms ease-out both;
+}
+
+@keyframes theme-reveal {
+  from { clip-path: circle(0px at var(--theme-reveal-x) var(--theme-reveal-y)); }
+  to { clip-path: circle(var(--theme-reveal-r) at var(--theme-reveal-x) var(--theme-reveal-y)); }
+}
+
+/* Applied for a single frame while the palette class changes, so
+   backgrounds, text and borders switch together instead of fading. */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}

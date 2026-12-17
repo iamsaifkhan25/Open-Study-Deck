@@ -1,0 +1,142 @@
+/* ==========================================================================
+   DESIGN TOKENS
+   One source of truth for colour, type, space, radius, elevation and motion.
+   Colours are written with light-dark(): an element's `color-scheme`
+   decides which value it gets, so dark mode is a single switch
+   (body.dark-mode { color-scheme: dark }) instead of per-component overrides.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* --- Type ------------------------------------------------------------ */
+  --font-sans: 'Geist Variable', 'Geist', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  --text-xs: 0.75rem;     /* 12 */
+  --text-sm: 0.875rem;    /* 14 */
+  --text-base: 1rem;      /* 16 */
+  --text-lg: 1.125rem;    /* 18 */
+  --text-xl: 1.25rem;     /* 20 */
+  --text-2xl: clamp(1.5rem, 1.2rem + 1vw, 1.875rem);
+  --text-3xl: clamp(1.875rem, 1.4rem + 1.8vw, 2.5rem);
+  --text-display: clamp(2.5rem, 1.6rem + 3.6vw, 4.25rem);
+
+  --leading-tight: 1.1;
+  --leading-snug: 1.3;
+  --leading-normal: 1.55;
+
+  /* --- Neutral surfaces & text --------------------------------------- */
+  --bg: light-dark(#fafafa, #09090b);
+  --bg-subtle: light-dark(#f4f4f5, #0f0f12);
+  --surface: light-dark(#ffffff, #121215);
+  --surface-2: light-dark(#f4f4f5, #1a1a1f);
+  --surface-3: light-dark(#e9e9ec, #24242a);
+  --overlay: light-dark(rgb(255 255 255 / 0.78), rgb(14 14 17 / 0.78));
+
+  --border: light-dark(#e4e4e7, #26262c);
+  --border-strong: light-dark(#d1d1d6, #3a3a42);
+
+  --text: light-dark(#09090b, #fafafa);
+  --text-2: light-dark(#4b4b55, #b4b4bd);
+  --text-3: light-dark(#696973, #8b8b96);   /* ≥ 4.5:1 on --surface in both schemes */
+
+  /* --- Brand ------------------------------------------------------------ */
+  --accent: light-dark(#4f46e5, #8b8cf8);
+  --accent-hover: light-dark(#4338ca, #a5a6fb);
+  --accent-soft: light-dark(#eef0ff, rgb(139 140 248 / 0.14));
+  --accent-text: light-dark(#4338ca, #b4b5fd);
+  --on-accent: #ffffff;
+
+  /* Primary action is ink: black on light, white on dark */
+  --primary: var(--text);
+  --primary-hover: light-dark(#27272a, #e4e4e7);
+  --on-primary: light-dark(#ffffff, #09090b);
+
+  /* --- Semantic --------------------------------------------------------- */
+  --success: light-dark(#15803d, #4ade80);
+  --success-soft: light-dark(#ecfdf3, rgb(74 222 128 / 0.12));
+  --warning: light-dark(#b45309, #fbbf24);
+  --warning-soft: light-dark(#fffbeb, rgb(251 191 36 / 0.12));
+  --danger: light-dark(#dc2626, #f87171);
+  --danger-soft: light-dark(#fef2f2, rgb(248 113 113 / 0.12));
+
+  /* Study-mode hues (badges, library accents) */
+  --mode-summary: light-dark(#2563eb, #60a5fa);
+  --mode-eli5: light-dark(#d97706, #fbbf24);
+  --mode-notes: light-dark(#7c3aed, #a78bfa);
+  --mode-flashcards: light-dark(#db2777, #f472b6);
+
+  /* --- Space (4px grid) ---------------------------------------------- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-20: 5rem;
+  --space-24: 6rem;
+  --section-y: clamp(4rem, 2.5rem + 5vw, 7rem);
+  --gutter: clamp(1rem, 0.6rem + 1.6vw, 2rem);
+  --container: 1200px;
+  --header-h: 60px;
+
+  /* --- Radius ------------------------------------------------------------ */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  /* --- Elevation: stacked, low-opacity shadows + hairline ring -------- */
+  --shadow-color: light-dark(rgb(9 9 11 / 0.06), rgb(0 0 0 / 0.45));
+  --shadow-xs: 0 1px 2px var(--shadow-color);
+  --shadow-sm: 0 1px 2px var(--shadow-color), 0 2px 6px -2px var(--shadow-color);
+  --shadow-md: 0 2px 4px var(--shadow-color), 0 8px 20px -6px var(--shadow-color);
+  --shadow-lg: 0 4px 8px var(--shadow-color), 0 20px 40px -12px var(--shadow-color);
+  --ring: 0 0 0 3px color-mix(in oklab, var(--accent) 38%, transparent);
+
+  /* --- Motion ------------------------------------------------------------ */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 140ms;
+  --dur: 220ms;
+  --dur-slow: 420ms;
+
+  /* --- Z-index scale ---------------------------------------------------- */
+  --z-sticky: 50;
+  --z-header: 100;
+  --z-toast: 1200;
+
+  /* --- Legacy aliases (kept so older inline markup still resolves) ---- */
+  --space-xxs: var(--space-1);
+  --space-xs: var(--space-2);
+  --space-sm: var(--space-3);
+  --space-md: var(--space-4);
+  --space-lg: var(--space-6);
+  --space-xl: var(--space-8);
+  --space-2xl: var(--space-10);
+  --space-3xl: var(--space-12);
+  --space-4xl: var(--space-16);
+  --radius-pill: var(--radius-full);
+  --text-ink: var(--text);
+  --text-body: var(--text-2);
+  --text-mute: var(--text-3);
+  --border-hairline: var(--border);
+  --bg-canvas: var(--surface);
+  --bg-page: var(--bg);
+  --ds-blue: var(--accent);
+  --primary-cta: var(--primary);
+  --transition-fast: var(--dur-fast) var(--ease-out);
+  --transition-normal: var(--dur) var(--ease-out);
+}
+
+body.dark-mode,
+:root:has(> body.dark-mode) {
+  color-scheme: dark;
+}

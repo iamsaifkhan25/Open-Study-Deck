@@ -18,5 +18,11 @@
   "devDependencies": {
     "vite": "^8.2.2",
     "wrangler": "^4.125.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@google/genai": "^3.11.1",
+    "modern-screenshot": "^4.7.0"
   }
 }

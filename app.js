@@ -1,1253 +1,249 @@
 /* ==========================================================================
-   OPEN STUDY DECK - APPLICATION CONTROLLER (ES MODULE)
+   OPEN STUDY DECK — APPLICATION CONTROLLER
+   Wires the UI modules in ui/ together and owns deck generation,
+   the canvas, exports, the library and study mode.
    ========================================================================== */
 
-import { GoogleGenAI } from 'https://cdn.jsdelivr.net/npm/@google/genai/+esm';
 import {
-  STUDY_MODES,
   MAX_TEXT_INPUT_LENGTH,
-  MAX_SUBJECT_CONTEXT_LENGTH,
   ALLOWED_IMAGE_MIME_TYPES,
   MAX_GUEST_IMAGE_BYTES,
   getModeLabel,
   RESPONSE_ISSUE
 } from './shared/study-config.js';
-import {
-  BYOK_MODEL_CATALOG,
-  DEFAULT_BYOK_MODEL,
-  loadByokModelPreference,
-  saveByokModelPreference,
-  normalizeGuestModelId,
-  formatGuestModelNote
-} from './shared/gemini-models.js';
 import { generateByokDeck } from './shared/byok-generation.js';
-import { toggleThemeWithReveal } from './shared/theme-reveal.js';
-import { validateApiKeyFormat } from './shared/api-key-validation.js';
 import { mapByokErrorToFailure } from './shared/byok-error-mapping.js';
-import {
-  initializeAnalyticsConsent,
-  trackAnalyticsEvent
-} from './analytics-consent.js';
+import { renameDeck, duplicateDeck, buildLibraryExport, parseLibraryImport, mergeLibraries, newDeckId } from './shared/library-utils.js';
+import { initializeAnalyticsConsent, trackAnalyticsEvent } from './analytics-consent.js';
 import { initRazorpayDonationFlow } from './shared/razorpay-donations.js';
 
-// --- Storage Keys ---
-// Same key name is reused across localStorage/sessionStorage (separate storage areas,
-// no collision) so any pre-existing localStorage key from before this change still loads.
-const API_KEY_STORAGE_KEY = 'openstudydeck_api_key';
-const ACCESS_MODE_STORAGE_KEY = 'openstudydeck_access_mode';
+import { State, STORAGE, CARD_THEMES, activeDeck } from './ui/state.js';
+import { $, $$, readJson, writeJson, safeStorage, downloadText, withViewTransition, isMac } from './ui/dom.js';
+import { showToast } from './ui/toast.js';
+import { initDialogs, openDialog, closeDialog } from './ui/dialogs.js';
+import { initMenus } from './ui/menus.js';
+import { initTheme, toggleTheme } from './ui/theme.js';
+import { initNav, scrollToSection } from './ui/nav.js';
+import { initCommandPalette } from './ui/command-palette.js';
+import { initApiKey, openApiKeyDialog } from './ui/api-key.js';
+import {
+  initAccessMode, syncAccessModeUI, setAccessMode, onAccessModeChange, resetTurnstileWidget,
+  setGuestMessage, guestErrorToUserMessage, mapGuestErrorToFailureCategory
+} from './ui/access-mode.js';
+import {
+  initStudio, switchInputTab, setStudyMode, syncSelectedModel, updateCharCounter,
+  updateOptionsSummary
+} from './ui/studio.js';
+import { renderDeckHtml, bindFlashcardFlips } from './ui/deck-render.js';
+import { exportPng, copyImage, canCopyImage, exportMarkdown, exportAnki, canShare, shareDeck } from './ui/exporters.js';
+import { createLibraryView } from './ui/library.js';
+import { createReview, forgetReviewProgress } from './ui/review.js';
 
-// --- Application State ---
-const State = {
-  apiKey: '',
-  rememberKey: false, // whether the key is persisted in localStorage vs sessionStorage
-  activeTab: 'image', // 'image' | 'text'
-  uploadedImageBase64: null,
-  uploadedImageMimeType: null,
-  selectedMode: 'summary', // 'summary' | 'eli5' | 'notes' | 'flashcards'
-  selectedTheme: 'aura-mesh', // 'aura-mesh' | 'cyber-midnight' | 'sunset-glow' | 'minimal-grid'
-  selectedModel: DEFAULT_BYOK_MODEL, // BYOK only — guest model is chosen by the server
-  focusSubjectContext: '',
-  isGenerating: false,
-  history: [],
-  activeDeckId: null,
+const $id = (id) => document.getElementById(id);
+const TRUNCATE_HEIGHT = 460;
 
-  // Guest / BYOK access mode
-  accessMode: 'guest', // 'guest' | 'byok'
-  guestConfig: { guestModeEnabled: false, turnstileSiteKey: null, guestDailyLimit: 5, guestModel: null },
-  guestConfigLoaded: false, // true once we have a definitive answer, either way
-  // true only when /api/public-config itself could not be reached/parsed
-  // (network error, 5xx, malformed body) — distinct from the owner
-  // explicitly setting guestModeEnabled:false in a successful response.
-  guestConfigUnavailable: false,
-  guestUsageRemaining: null,
-  turnstileWidgetId: null,
-  turnstileToken: null
-};
+let library;
+let review;
 
-// --- DOM Cache ---
-const DOM = {
-  // Settings & API inputs
-  apiKeyInput: document.getElementById('api-key-input'),
-  apiStatus: document.getElementById('api-status'),
-  historyList: document.getElementById('history-list'),
-  clearHistoryBtn: document.getElementById('clear-history-btn'),
-  
-  // Workstation Inputs
-  tabImage: document.getElementById('tab-image'),
-  tabText: document.getElementById('tab-text'),
-  imageWorkplace: document.getElementById('image-workplace'),
-  textWorkplace: document.getElementById('text-workplace'),
-  dropZone: document.getElementById('drop-zone'),
-  fileInput: document.getElementById('file-input'),
-  dropZonePreview: document.getElementById('drop-zone-preview'),
-  previewImage: document.getElementById('preview-image'),
-  previewFilename: document.getElementById('preview-filename'),
-  btnRemoveFile: document.getElementById('btn-remove-file'),
-  textInputField: document.getElementById('text-input-field'),
-  charCounter: document.getElementById('char-counter'),
-  btnClearText: document.getElementById('btn-clear-text'),
-  
-  // Advanced Settings
-  modelSelector: document.getElementById('model-selector'),
-  modelSelectorGuestNote: document.getElementById('model-selector-guest-note'),
-  systemContextInput: document.getElementById('system-context-input'),
-
-  // Access Mode (Guest / BYOK)
-  accessModeGuestRadio: document.getElementById('access-mode-guest'),
-  accessModeByokRadio: document.getElementById('access-mode-byok'),
-  accessModeBarDesc: document.getElementById('access-mode-bar-desc'),
-  guestPanel: document.getElementById('guest-panel'),
-  guestQuotaText: document.getElementById('guest-quota-text'),
-  turnstileContainer: document.getElementById('turnstile-container'),
-  guestStatusMessage: document.getElementById('guest-status-message'),
-  guestConfigRetryBtn: document.getElementById('guest-config-retry-btn'),
-
-  // Action triggers
-  generateBtn: document.getElementById('generate-btn'),
-  
-  // Viewer Canvas
-  deckTitleDisplay: document.getElementById('deck-title-display'),
-  themeMenuTrigger: document.getElementById('theme-menu-trigger'),
-  themeMenu: document.getElementById('theme-menu'),
-  exportPngBtn: document.getElementById('export-png-btn'),
-  canvasViewport: document.getElementById('canvas-viewport'),
-  cardCanvas: document.getElementById('card-canvas'),
-  studyCard: document.getElementById('study-card'),
-  cardEmptyState: document.getElementById('card-empty-state'),
-  cardLoadingState: document.getElementById('card-loading-state'),
-  cardContentWrapper: document.getElementById('card-content-wrapper'),
-  toastContainer: document.getElementById('toast-container'),
-  expandFullscreenBtn: document.getElementById('expand-fullscreen-btn'),
-  cardExpandOverlay: document.getElementById('card-expand-overlay'),
-  btnCardExpandClick: document.getElementById('btn-card-expand-click')
-};
-
-// --- Setup & Initialisation ---
-document.addEventListener('DOMContentLoaded', () => {
-  loadSavedSettings();
-  initThemeToggle();
-  initEventListeners();
-  checkApiStatus();
-  renderHistory();
-  initScrollSpy();
-  initSmoothScroll();
-  initScrollAnimations();
-  initModalHandlers();
-  initRazorpayDonationFlow({ notify: showToast });
-  initAccessMode();
-
-  // Ensure we start with the empty state on page refresh
-  setEmptyState();
-});
-
-// --- Scroll Spy Logic ---
-function initScrollSpy() {
-  const sections = document.querySelectorAll('.scroll-page');
-  const navItems = document.querySelectorAll('.nav-dock-item');
-  
-  const observerOptions = {
-    root: null,
-    rootMargin: '-30% 0px -30% 0px', // Triggers when section occupies middle viewport
-    threshold: 0
-  };
-  
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) {
-        const id = entry.target.getAttribute('id');
-        navItems.forEach(item => {
-          if (item.getAttribute('href') === `#${id}`) {
-            item.classList.add('active');
-          } else {
-            item.classList.remove('active');
-          }
-        });
-      }
-    });
-  }, observerOptions);
-  
-  sections.forEach(sec => observer.observe(sec));
-}
-
-// --- Smooth Anchor Navigation ---
-function initSmoothScroll() {
-  document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-    anchor.addEventListener('click', function (e) {
-      e.preventDefault();
-      const targetId = this.getAttribute('href');
-      // A bare "#" (e.g. the Analytics Preferences footer link) has no target.
-      if (!targetId || targetId === '#') return;
-      let targetElement = null;
-      try { targetElement = document.querySelector(targetId); } catch (err) { /* not a valid selector */ }
-      
-      if (targetElement) {
-        targetElement.scrollIntoView({ behavior: 'smooth' });
-      }
-    });
-  });
-}
-
-// --- Scroll Dynamic Branding Animations ---
-let mobileLogoCoords = null;
-
-function calculateMobileLogoCoords() {
-  const fixedLogo = document.getElementById('fixed-logo');
-  const placeholder = document.getElementById('mobile-logo-placeholder');
-  if (!fixedLogo || !placeholder) return;
-
-  const prevTransform = fixedLogo.style.transform;
-  const prevTransition = fixedLogo.style.transition;
-  
-  fixedLogo.style.transition = 'none';
-  fixedLogo.style.transform = 'none';
-  
-  // Force reflow
-  fixedLogo.offsetHeight;
-  
-  const lRect = fixedLogo.getBoundingClientRect();
-  const pRect = placeholder.getBoundingClientRect();
-  
-  const placeholderDocTop = pRect.top + window.scrollY;
-  const placeholderDocLeft = pRect.left + window.scrollX;
-  
-  const endX = lRect.left + (lRect.width / 2);
-  const endY = lRect.top + (lRect.height / 2);
-  
-  fixedLogo.style.transform = prevTransform;
-  fixedLogo.style.transition = prevTransition;
-  
-  mobileLogoCoords = {
-    docStartX: placeholderDocLeft + (pRect.width / 2),
-    docStartY: placeholderDocTop + (pRect.height / 2),
-    endX: endX,
-    endY: endY
-  };
-}
-
-function initScrollAnimations() {
-  const heroTitle = document.querySelector('.hero-title');
-  const heroLogo = document.querySelector('.hero-content .logo-wrapper');
-  const fixedLogo = document.getElementById('fixed-logo');
-  const placeholder = document.getElementById('mobile-logo-placeholder');
-  
-  if (!heroTitle || !fixedLogo) return;
-  
-  let ticking = false;
-  let coordsCalculated = false;
-  
-  // Perform coordinates calculation
-  calculateMobileLogoCoords();
-  
-  window.addEventListener('resize', () => {
-    calculateMobileLogoCoords();
-    updateAnimation();
-  });
-  
-  window.addEventListener('load', () => {
-    calculateMobileLogoCoords();
-    updateAnimation();
-  });
-  
-  function updateAnimation() {
-    const scrollY = window.scrollY;
-    const isMobile = window.innerWidth < 768;
-    
-    // Animation range: from 0px to 200px scroll
-    const maxScroll = 200;
-    const progress = Math.min(scrollY / maxScroll, 1);
-    
-    // Fade out and translate/scale the hero title
-    heroTitle.style.opacity = (1 - progress).toString();
-    heroTitle.style.transform = `scale(${1 - 0.15 * progress}) translateY(${-30 * progress}px)`;
-    
-    // Fade out the center hero logo if it exists
-    if (heroLogo) {
-      heroLogo.style.opacity = (1 - progress).toString();
-      heroLogo.style.transform = `scale(${1 - 0.2 * progress}) translateY(${-20 * progress}px)`;
-    }
-    
-    // Manage scrolled class on fixed-logo for homepage transition
-    if (scrollY > 50) {
-      fixedLogo.classList.add('scrolled');
-    } else {
-      fixedLogo.classList.remove('scrolled');
-    }
-    
-    // Mobile-specific logo sliding transition
-    if (isMobile && placeholder) {
-      if (!coordsCalculated || !mobileLogoCoords || scrollY === 0) {
-        calculateMobileLogoCoords();
-        coordsCalculated = true;
-      }
-      
-      if (mobileLogoCoords) {
-        const startX = mobileLogoCoords.docStartX - window.scrollX;
-        const startY = mobileLogoCoords.docStartY - window.scrollY;
-        
-        const diffX = startX - mobileLogoCoords.endX;
-        const diffY = startY - mobileLogoCoords.endY;
-        
-        const translateX = diffX * (1 - progress);
-        const translateY = diffY * (1 - progress);
-        const scale = 1 + 0.35 * (1 - progress); // Scales from 1.35 down to 1.0
-        
-        fixedLogo.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
-      }
-    } else {
-      // Clear inline transform for desktop viewports
-      fixedLogo.style.transform = '';
-    }
-  }
-  
-  window.addEventListener('scroll', () => {
-    if (!ticking) {
-      window.requestAnimationFrame(() => {
-        updateAnimation();
-        ticking = false;
-      });
-      ticking = true;
-    }
-  }, { passive: true });
-  
-  // Initial run
-  updateAnimation();
-}
-
-// --- Local Storage Management ---
-function loadSavedSettings() {
-  // A key already in localStorage (legacy behaviour, or a prior "remember" opt-in)
-  // takes priority and implies "Remember this key on this device" is enabled.
-  const persistedKey = localStorage.getItem(API_KEY_STORAGE_KEY);
-  if (persistedKey) {
-    State.apiKey = persistedKey;
-    State.rememberKey = true;
-  } else {
-    State.apiKey = sessionStorage.getItem(API_KEY_STORAGE_KEY) || '';
-    State.rememberKey = false;
-  }
-  syncApiKeyUI();
-
-  // Load History
-  try {
-    const rawHistory = localStorage.getItem('openstudydeck_history');
-    State.history = rawHistory ? JSON.parse(rawHistory) : [];
-  } catch (err) {
-    console.error('Failed to parse history from localStorage', err);
-    State.history = [];
-  }
-  
-  // Load Preferences
-  State.selectedTheme = localStorage.getItem('openstudydeck_pref_theme') || 'aura-mesh';
-  applyTheme(State.selectedTheme);
-  
-  populateModelSelector();
-  State.selectedModel = loadByokModelPreference(safeLocalStorage());
-  DOM.modelSelector.value = State.selectedModel;
-  
-  State.focusSubjectContext = localStorage.getItem('openstudydeck_pref_context') || '';
-  DOM.systemContextInput.value = State.focusSubjectContext;
-}
-
-// localStorage can throw on access in some privacy modes; the model
-// preference helpers treat a null storage as "nothing saved".
-function safeLocalStorage() {
-  try {
-    return window.localStorage;
-  } catch (err) {
-    return null;
-  }
-}
-
-// Rebuilds the existing selector's options from the shared BYOK catalog so
-// markup and code can't drift. Layout and styling are untouched.
-function populateModelSelector() {
-  if (!DOM.modelSelector) return;
-  const options = BYOK_MODEL_CATALOG.map((entry) => {
-    const option = document.createElement('option');
-    option.value = entry.id;
-    option.textContent = entry.label;
-    return option;
-  });
-  DOM.modelSelector.replaceChildren(...options);
-}
-
-// Re-validates the BYOK model (e.g. before generation) and keeps State,
-// the selector and the saved preference in agreement.
-function syncSelectedModel(raw) {
-  State.selectedModel = saveByokModelPreference(safeLocalStorage(), raw);
-  if (DOM.modelSelector && DOM.modelSelector.value !== State.selectedModel) {
-    DOM.modelSelector.value = State.selectedModel;
-  }
-  return State.selectedModel;
+/* --------------------------------------------------------------------------
+   History persistence
+   -------------------------------------------------------------------------- */
+function loadHistory() {
+  const raw = readJson(STORAGE.history, []);
+  State.history = Array.isArray(raw) ? raw.filter((d) => d && d.id && d.data) : [];
 }
 
 function saveHistory() {
-  localStorage.setItem('openstudydeck_history', JSON.stringify(State.history));
-  renderHistory();
+  if (!writeJson(STORAGE.history, State.history)) {
+    showToast('Your browser storage is full, so this change couldn’t be saved. Export or delete some decks.', 'error', 7000);
+  }
+  library?.render();
 }
 
-// --- Status & Theme Updates ---
-function checkApiStatus() {
-  const badges = [DOM.apiStatus, document.getElementById('api-status-modal')];
-
-  badges.forEach(badge => {
-    if (!badge) return;
-    const dot = badge.querySelector('.status-dot');
-    const text = badge.querySelector('.status-text');
-
-    if (State.apiKey) {
-      // Format validation only — this does not confirm the key is active with Google.
-      dot.className = 'status-dot dot-green';
-      text.textContent = 'Key Configured';
-    } else {
-      dot.className = 'status-dot dot-red';
-      text.textContent = 'Key Required';
-    }
+/* --------------------------------------------------------------------------
+   Canvas
+   -------------------------------------------------------------------------- */
+function applyCardTheme(themeName, { track = false } = {}) {
+  const theme = CARD_THEMES.includes(themeName) ? themeName : 'aura-mesh';
+  State.selectedTheme = theme;
+  safeStorage()?.setItem(STORAGE.cardTheme, theme);
+  $$('.card-canvas:not(.hero-canvas)').forEach((canvas) => {
+    canvas.classList.remove(...CARD_THEMES.map((t) => `theme-${t}`));
+    canvas.classList.add(`theme-${theme}`);
   });
+  $$('.theme-option').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.theme === theme)));
+  if (track) trackAnalyticsEvent('theme_selected', { theme_name: theme });
 }
 
-// Keeps both API-key inputs, both "Remember" checkboxes, storage-status notes,
-// the remember-warning visibility, and the status badges all in sync with State.
-function syncApiKeyUI() {
-  const inputs = [DOM.apiKeyInput, document.getElementById('api-key-input-modal')];
-  const checkboxes = [document.getElementById('remember-key-checkbox'), document.getElementById('remember-key-checkbox-modal')];
-  const warnings = [document.getElementById('api-key-remember-warning'), document.getElementById('api-key-remember-warning-modal')];
-  const notes = [document.getElementById('api-key-storage-note'), document.getElementById('api-key-storage-note-modal')];
-
-  inputs.forEach(input => { if (input) input.value = State.apiKey; });
-  checkboxes.forEach(cb => { if (cb) cb.checked = State.rememberKey; });
-  warnings.forEach(w => { if (w) w.style.display = State.rememberKey ? 'block' : 'none'; });
-
-  let noteText = '';
-  if (State.apiKey) {
-    noteText = State.rememberKey
-      ? 'Key remembered on this device. Avoid using this option on shared computers.'
-      : 'Key saved for this browser session.';
-  }
-  notes.forEach(n => { if (n) n.textContent = noteText; });
-
-  checkApiStatus();
+function setCanvasState(stateName) {
+  $id('card-empty-state').hidden = stateName !== 'empty';
+  $id('card-loading-state').hidden = stateName !== 'loading';
+  $id('card-content-wrapper').hidden = stateName !== 'content';
+  $id('study-card').setAttribute('aria-busy', String(stateName === 'loading'));
 }
 
-function applyTheme(themeName) {
-  // Update state & localStorage
-  State.selectedTheme = themeName;
-  localStorage.setItem('openstudydeck_pref_theme', themeName);
-  
-  // Reset themes classes on canvas
-  DOM.cardCanvas.className = `card-canvas theme-${themeName}`;
-  
-  // Also update theme on cloned canvas if full-screen modal is open
-  const cloneCanvas = document.getElementById('fullscreen-card-canvas');
-  if (cloneCanvas) {
-    cloneCanvas.className = `card-canvas theme-${themeName}`;
-  }
-  
-  // Mark current active theme in menu dropdown
-  document.querySelectorAll('.theme-option').forEach(btn => {
-    if (btn.dataset.theme === themeName) {
-      btn.classList.add('active');
-    } else {
-      btn.classList.remove('active');
-    }
-  });
+function setDeckActionsEnabled(deck) {
+  const enabled = !!deck;
+  $id('export-menu-trigger').disabled = !enabled;
+  $id('expand-fullscreen-btn').disabled = !enabled;
+  $id('review-btn').disabled = !(deck && deck.mode === 'flashcards');
+  const anki = $('[data-export="anki"]');
+  if (anki) anki.disabled = !(deck && deck.mode === 'flashcards');
 }
 
-// --- Toast System ---
-function showToast(message, type = 'info', duration = 4000) {
-  const toast = document.createElement('div');
-  toast.className = `toast toast-${type}`;
-  
-  let iconSvg = '';
-  if (type === 'success') {
-    iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-  } else if (type === 'error') {
-    iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`;
-  } else if (type === 'warning') {
-    iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`;
-  } else {
-    iconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`;
-  }
-  
-  toast.innerHTML = `
-    <div class="toast-icon">${iconSvg}</div>
-    <div class="toast-content">${escapeHtml(message)}</div>
-  `;
-  
-  DOM.toastContainer.appendChild(toast);
-  
-  setTimeout(() => {
-    toast.style.animation = 'toastSlideIn 0.3s cubic-bezier(0.4, 0, 0.2, 1) reverse forwards';
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
+function setEmptyState() {
+  State.activeDeckId = null;
+  setCanvasState('empty');
+  $id('deck-title-display').textContent = 'Untitled deck';
+  $id('deck-mode-badge').hidden = true;
+  $id('study-card').classList.remove('is-truncated');
+  setDeckActionsEnabled(null);
+  library?.setActive(null);
 }
 
-// --- Event Listeners Registration ---
-function initEventListeners() {
-  // 1. API Key Handlers (Settings Section & Modal Synchronized)
-  document.querySelectorAll('.btn-save-key-class').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const sourceInputId = btn.dataset.sourceInput;
-      const checkboxId = btn.dataset.rememberCheckbox;
-      const inputEl = document.getElementById(sourceInputId);
-      const checkboxEl = checkboxId ? document.getElementById(checkboxId) : null;
-      if (inputEl) saveApiKey(inputEl.value, checkboxEl ? checkboxEl.checked : false);
-    });
-  });
-
-  document.querySelectorAll('.btn-clear-key-class').forEach(btn => {
-    btn.addEventListener('click', clearApiKey);
-  });
-
-  document.querySelectorAll('.toggle-key-visibility-class').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const targetInputId = btn.dataset.targetInput;
-      const inputEl = document.getElementById(targetInputId);
-      if (inputEl) toggleKeyVisibility(inputEl, btn);
-    });
-  });
-
-  // Keep both "Remember this key on this device" checkboxes in sync and toggle the warning live
-  document.querySelectorAll('.remember-key-checkbox-class').forEach(cb => {
-    cb.addEventListener('change', () => {
-      document.querySelectorAll('.remember-key-checkbox-class').forEach(other => {
-        other.checked = cb.checked;
-      });
-      document.querySelectorAll('.remember-key-warning').forEach(w => {
-        w.style.display = cb.checked ? 'block' : 'none';
-      });
-    });
-  });
-
-  // Handle keyboard submission on both inputs
-  [DOM.apiKeyInput, document.getElementById('api-key-input-modal')].forEach(input => {
-    if (input) {
-      input.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') {
-          const isModal = input.id === 'api-key-input-modal';
-          const checkboxEl = document.getElementById(isModal ? 'remember-key-checkbox-modal' : 'remember-key-checkbox');
-          saveApiKey(input.value, checkboxEl ? checkboxEl.checked : false);
-        }
-      });
-    }
-  });
-  
-  // 2. Input Tab Controls
-  DOM.tabImage.addEventListener('click', () => switchInputTab('image'));
-  DOM.tabText.addEventListener('click', () => switchInputTab('text'));
-
-  // 2b. Study Mode selection
-  document.querySelectorAll('input[name="study-mode"]').forEach((radio) => {
-    radio.addEventListener('change', () => {
-      if (radio.checked) trackAnalyticsEvent('study_mode_selected', { study_mode: radio.value });
-    });
-  });
-
-  // 3. Drag & Drop Upload
-  const selectFileTrigger = DOM.dropZone.querySelector('.select-file-trigger');
-  selectFileTrigger.addEventListener('click', (e) => {
-    e.stopPropagation();
-    DOM.fileInput.click();
-  });
-  DOM.dropZone.addEventListener('click', () => DOM.fileInput.click());
-  DOM.fileInput.addEventListener('change', handleFileSelect);
-  
-  DOM.dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    DOM.dropZone.classList.add('drag-over');
-  });
-  DOM.dropZone.addEventListener('dragleave', () => {
-    DOM.dropZone.classList.remove('drag-over');
-  });
-  DOM.dropZone.addEventListener('drop', handleFileDrop);
-  DOM.btnRemoveFile.addEventListener('click', (e) => {
-    e.stopPropagation();
-    clearUploadedImage();
-  });
-  
-  // 4. Textarea handlers
-  DOM.textInputField.addEventListener('input', handleTextInput);
-  DOM.btnClearText.addEventListener('click', clearTextArea);
-  
-  // 5. Advanced Preferences
-  DOM.modelSelector.addEventListener('change', (e) => {
-    syncSelectedModel(e.target.value);
-  });
-  DOM.systemContextInput.addEventListener('input', (e) => {
-    State.focusSubjectContext = e.target.value;
-    localStorage.setItem('openstudydeck_pref_context', State.focusSubjectContext);
-  });
-  
-  // 6. Action Button (Analyze & Generate)
-  DOM.generateBtn.addEventListener('click', handleGenerateDeck);
-  
-  // 7. Theme Controls
-  DOM.themeMenuTrigger.addEventListener('click', (e) => {
-    e.stopPropagation();
-    DOM.themeMenu.classList.toggle('show');
-    const isExpanded = DOM.themeMenu.classList.contains('show');
-    DOM.themeMenuTrigger.setAttribute('aria-expanded', isExpanded);
-  });
-  
-  document.addEventListener('click', () => {
-    DOM.themeMenu.classList.remove('show');
-    DOM.themeMenuTrigger.setAttribute('aria-expanded', 'false');
-  });
-  
-  DOM.themeMenu.querySelectorAll('.theme-option').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const theme = btn.dataset.theme;
-      applyTheme(theme);
-      DOM.themeMenu.classList.remove('show');
-      DOM.themeMenuTrigger.setAttribute('aria-expanded', 'false');
-      showToast(`Applied ${btn.textContent.trim()} theme`, 'success', 2000);
-      trackAnalyticsEvent('theme_selected', { theme_name: theme });
-    });
-  });
-  
-  // 8. Export PNG
-  DOM.exportPngBtn.addEventListener('click', handlePngExport);
-  
-  // 9. Fullscreen views
-  DOM.expandFullscreenBtn.addEventListener('click', openFullscreenView);
-  DOM.btnCardExpandClick.addEventListener('click', openFullscreenView);
-  
-  // 10. Modals keyboard Escape behavior
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      const apiModal = document.getElementById('api-modal');
-      const supportModal = document.getElementById('support-modal');
-      const fullscreenModal = document.getElementById('fullscreen-modal');
-      if (apiModal) apiModal.style.display = 'none';
-      if (supportModal) supportModal.style.display = 'none';
-      if (fullscreenModal) fullscreenModal.style.display = 'none';
-    }
-  });
-  
-  // 11. History Drawer Clear All
-  DOM.clearHistoryBtn.addEventListener('click', handleClearAllHistory);
-}
-
-// --- API Key Handlers ---
-function saveApiKey(rawValue, remember) {
-  const result = validateApiKeyFormat(rawValue);
-  if (!result.valid) {
-    showToast(result.reason, 'warning');
-    return;
-  }
-
-  State.apiKey = result.value;
-  State.rememberKey = !!remember;
-
-  if (State.rememberKey) {
-    localStorage.setItem(API_KEY_STORAGE_KEY, State.apiKey);
-    sessionStorage.removeItem(API_KEY_STORAGE_KEY);
-  } else {
-    sessionStorage.setItem(API_KEY_STORAGE_KEY, State.apiKey);
-    localStorage.removeItem(API_KEY_STORAGE_KEY);
-  }
-
-  syncApiKeyUI();
-  showToast(
-    State.rememberKey
-      ? 'Key remembered on this device. Avoid using this option on shared computers.'
-      : 'Key saved for this browser session.',
-    'success'
-  );
-
-  // Close modal if open
-  document.getElementById('api-modal').style.display = 'none';
-}
-
-function clearApiKey() {
-  State.apiKey = '';
-  State.rememberKey = false;
-
-  localStorage.removeItem(API_KEY_STORAGE_KEY);
-  sessionStorage.removeItem(API_KEY_STORAGE_KEY);
-
-  syncApiKeyUI();
-  showToast('API key removed from this browser.', 'info');
-
-  // Close modal if open
-  document.getElementById('api-modal').style.display = 'none';
-}
-
-function toggleKeyVisibility(inputEl, btnEl) {
-  if (inputEl.type === 'password') {
-    inputEl.type = 'text';
-    btnEl.innerHTML = `
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
-        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-        <circle cx="12" cy="12" r="3"></circle>
-      </svg>
-    `;
-  } else {
-    inputEl.type = 'password';
-    btnEl.innerHTML = `
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
-        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-        <line x1="1" y1="1" x2="23" y2="23"></line>
-      </svg>
-    `;
-  }
-}
-
-// --- Access Mode (Guest vs BYOK) ---
-function initAccessMode() {
-  const storedMode = localStorage.getItem(ACCESS_MODE_STORAGE_KEY);
-  State.accessMode = storedMode === 'byok' ? 'byok' : 'guest'; // guest is the default for new visitors
-
-  if (DOM.accessModeGuestRadio) DOM.accessModeGuestRadio.checked = State.accessMode === 'guest';
-  if (DOM.accessModeByokRadio) DOM.accessModeByokRadio.checked = State.accessMode === 'byok';
-
-  [DOM.accessModeGuestRadio, DOM.accessModeByokRadio].forEach((radio) => {
-    if (!radio) return;
-    radio.addEventListener('change', () => {
-      if (!radio.checked) return;
-      State.accessMode = radio.value === 'byok' ? 'byok' : 'guest';
-      localStorage.setItem(ACCESS_MODE_STORAGE_KEY, State.accessMode);
-      syncAccessModeUI();
-    });
-  });
-
-  if (DOM.guestConfigRetryBtn) {
-    DOM.guestConfigRetryBtn.addEventListener('click', () => {
-      fetchPublicConfig();
-    });
-  }
-
-  syncAccessModeUI();
-  fetchPublicConfig();
-}
-
-async function fetchPublicConfig() {
-  if (DOM.guestQuotaText) DOM.guestQuotaText.textContent = 'Checking guest availability…';
-  if (DOM.guestConfigRetryBtn) DOM.guestConfigRetryBtn.style.display = 'none';
-  State.guestConfigUnavailable = false;
-
-  try {
-    const res = await fetch('/api/public-config');
-    if (!res.ok) throw new Error('public-config request failed');
-    const data = await res.json();
-    if (!data || typeof data !== 'object') throw new Error('malformed public-config response');
-    State.guestConfig = {
-      guestModeEnabled: !!data.guestModeEnabled,
-      turnstileSiteKey: data.turnstileSiteKey || null,
-      guestDailyLimit: Number(data.guestDailyLimit) > 0 ? Number(data.guestDailyLimit) : 5,
-      // Non-secret: the model ID the server is configured to request.
-      guestModel: normalizeGuestModelId(data.guestModel)
-    };
-  } catch (err) {
-    // The config endpoint itself could not be reached or parsed — this is
-    // NOT the same as the owner explicitly disabling guest access, so it
-    // must not be reported to the user as "Guest Access has been disabled".
-    State.guestConfig = { guestModeEnabled: false, turnstileSiteKey: null, guestDailyLimit: 5, guestModel: null };
-    State.guestConfigUnavailable = true;
-    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
-      console.info('[Open Study Deck] /api/public-config could not be reached. Plain `npm run dev` mocks this route already; for full Cloudflare Pages Functions parity (real KV bindings, etc.) use `npm run dev:cf` (wrangler pages dev). See docs/CLOUDFLARE_GUEST_AI_SETUP.md.');
-    }
-  }
-
-  State.guestConfigLoaded = true;
-  syncAccessModeUI();
-}
-
-function syncAccessModeUI() {
-  const isGuest = State.accessMode === 'guest';
-
-  // Explicitly disabled: the config endpoint responded successfully and the
-  // owner has guestModeEnabled:false (or omitted the Turnstile site key
-  // while still enabling guest mode, which is also an owner-side
-  // misconfiguration rather than a transient fetch failure).
-  const isExplicitlyDisabled = State.guestConfigLoaded && !State.guestConfigUnavailable &&
-    !State.guestConfig.guestModeEnabled;
-
-  // Temporarily unavailable: the config request itself failed (network,
-  // 5xx, malformed body), or it succeeded with guest mode "on" but missing
-  // the Turnstile site key it needs to actually run.
-  const isConfigUnavailable = State.guestConfigLoaded &&
-    (State.guestConfigUnavailable || (State.guestConfig.guestModeEnabled && !State.guestConfig.turnstileSiteKey));
-
-  const guestKnownUnavailable = isExplicitlyDisabled || isConfigUnavailable;
-
-  // Once we know guest access is unavailable, disable the option outright —
-  // otherwise a user could select it and only discover it's a dead end after
-  // hitting "Analyze & Generate".
-  if (DOM.accessModeGuestRadio) {
-    DOM.accessModeGuestRadio.disabled = guestKnownUnavailable;
-    DOM.accessModeGuestRadio.setAttribute('aria-disabled', String(guestKnownUnavailable));
-    const guestPill = DOM.accessModeGuestRadio.closest('.access-mode-pill');
-    if (guestPill) guestPill.classList.toggle('is-disabled', guestKnownUnavailable);
-  }
-
-  if (guestKnownUnavailable && isGuest) {
-    State.accessMode = 'byok';
-    localStorage.setItem(ACCESS_MODE_STORAGE_KEY, State.accessMode);
-    if (DOM.accessModeByokRadio) DOM.accessModeByokRadio.checked = true;
-    if (DOM.accessModeGuestRadio) DOM.accessModeGuestRadio.checked = false;
-    showToast(
-      isExplicitlyDisabled
-        ? 'Guest access is currently disabled on this deployment — switched to "Use My Own Key".'
-        : 'Guest access is temporarily unavailable — switched to "Use My Own Key".',
-      'info'
-    );
-    return syncAccessModeUI();
-  }
-
-  if (DOM.accessModeBarDesc) {
-    DOM.accessModeBarDesc.textContent = isGuest
-      ? 'Try Open Study Deck without configuring an API key. Guest generations are limited to protect the free service.'
-      : 'Use your personal Gemini API quota for additional generations and direct browser-to-Google requests.';
-  }
-
-  // Lives next to the description (not inside .guest-panel) so it stays
-  // reachable even after guestKnownUnavailable forces a switch to BYOK and
-  // hides the guest panel — otherwise a disabled Guest radio would leave the
-  // user with no way to retry short of a full page reload. Never shown for
-  // an explicit disable, since retrying can't fix an owner's deliberate choice.
-  if (DOM.guestConfigRetryBtn) {
-    DOM.guestConfigRetryBtn.style.display = isConfigUnavailable ? 'inline-block' : 'none';
-  }
-
-  if (DOM.guestPanel) DOM.guestPanel.style.display = isGuest ? 'flex' : 'none';
-
-  // Guest mode uses a server-controlled model — never let the browser pick
-  // one. The selector keeps showing the visitor's BYOK preference, which is
-  // left untouched for when they switch back.
-  if (DOM.modelSelector) DOM.modelSelector.disabled = isGuest;
-  if (DOM.modelSelectorGuestNote) {
-    DOM.modelSelectorGuestNote.textContent = formatGuestModelNote(State.guestConfig.guestModel);
-    DOM.modelSelectorGuestNote.style.display = isGuest ? 'block' : 'none';
-  }
-
-  if (!isGuest) {
-    if (DOM.guestStatusMessage) {
-      DOM.guestStatusMessage.textContent = '';
-      DOM.guestStatusMessage.classList.remove('is-error');
-    }
-    return;
-  }
-
-  if (!State.guestConfigLoaded) {
-    if (DOM.guestQuotaText) DOM.guestQuotaText.textContent = 'Checking guest availability…';
-    return;
-  }
-
-  if (isExplicitlyDisabled) {
-    if (DOM.guestQuotaText) {
-      DOM.guestQuotaText.textContent = 'Guest Access is currently disabled. You can continue using your own Gemini key.';
-    }
-    if (DOM.turnstileContainer) DOM.turnstileContainer.innerHTML = '';
-    return;
-  }
-
-  if (isConfigUnavailable) {
-    if (DOM.guestQuotaText) {
-      DOM.guestQuotaText.textContent = 'Guest Access is temporarily unavailable because its configuration could not be loaded. You can use BYOK or try again later.';
-    }
-    if (DOM.turnstileContainer) DOM.turnstileContainer.innerHTML = '';
-    return;
-  }
-
-  const remaining = State.guestUsageRemaining;
-  if (DOM.guestQuotaText) {
-    DOM.guestQuotaText.textContent = remaining === null
-      ? `You have up to ${State.guestConfig.guestDailyLimit} free guest generations today.`
-      : `${remaining} of ${State.guestConfig.guestDailyLimit} guest generations remaining today.`;
-  }
-
-  renderTurnstileWidget();
-}
-
-// --- Turnstile (guest verification) ---
-let turnstileScriptPromise = null;
-
-function loadTurnstileScript() {
-  if (window.turnstile) return Promise.resolve();
-  if (turnstileScriptPromise) return turnstileScriptPromise;
-
-  turnstileScriptPromise = new Promise((resolvePromise, rejectPromise) => {
-    const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolvePromise();
-    script.onerror = () => rejectPromise(new Error('Failed to load Turnstile'));
-    document.body.appendChild(script);
-  });
-
-  return turnstileScriptPromise;
-}
-
-async function renderTurnstileWidget() {
-  if (!DOM.turnstileContainer || State.turnstileWidgetId !== null) return;
-  if (!State.guestConfig.turnstileSiteKey) return;
-
-  try {
-    await loadTurnstileScript();
-    if (!window.turnstile || State.turnstileWidgetId !== null) return;
-
-    State.turnstileWidgetId = window.turnstile.render(DOM.turnstileContainer, {
-      sitekey: State.guestConfig.turnstileSiteKey,
-      callback: (token) => {
-        State.turnstileToken = token;
-        if (DOM.guestStatusMessage) {
-          DOM.guestStatusMessage.textContent = '';
-          DOM.guestStatusMessage.classList.remove('is-error');
-        }
-      },
-      'expired-callback': () => {
-        State.turnstileToken = null;
-      },
-      'error-callback': () => {
-        State.turnstileToken = null;
-        if (DOM.guestStatusMessage) {
-          DOM.guestStatusMessage.textContent = 'Verification widget failed to load. Please refresh or use BYOK.';
-          DOM.guestStatusMessage.classList.add('is-error');
-        }
-      }
-    });
-  } catch (err) {
-    if (DOM.guestStatusMessage) {
-      DOM.guestStatusMessage.textContent = 'Verification widget failed to load. Please refresh or use BYOK.';
-      DOM.guestStatusMessage.classList.add('is-error');
-    }
-  }
-}
-
-function resetTurnstileWidget() {
-  State.turnstileToken = null;
-  if (window.turnstile && State.turnstileWidgetId !== null) {
-    try {
-      window.turnstile.reset(State.turnstileWidgetId);
-    } catch (err) {
-      // Non-fatal — a fresh page load will re-render the widget if this fails.
-    }
-  }
-}
-
-// --- Guest error handling ---
-function mapGuestErrorToFailureCategory(code) {
-  const map = {
-    TURNSTILE_REQUIRED: 'invalid_input',
-    TURNSTILE_FAILED: 'invalid_input',
-    GUEST_DAILY_LIMIT_REACHED: 'quota',
-    INVALID_INPUT: 'invalid_input',
-    INPUT_TOO_LARGE: 'invalid_input',
-    UNSUPPORTED_FILE_TYPE: 'invalid_input',
-    MODEL_UNAVAILABLE: 'model_unavailable',
-    GEMINI_RATE_LIMIT: 'rate_limit',
-    GEMINI_QUOTA_EXCEEDED: 'quota',
-    GEMINI_SAFETY_BLOCK: 'safety_block',
-    GEMINI_SERVICE_UNAVAILABLE: 'service_unavailable',
-    SERVER_CONFIGURATION_ERROR: 'service_unavailable',
-    GUEST_MODE_DISABLED: 'service_unavailable',
-    RESPONSE_TOO_LONG: 'response_too_long',
-    RESPONSE_INCOMPLETE: 'invalid_response',
-    RESPONSE_INVALID_FORMAT: 'invalid_response',
-    RESPONSE_EMPTY: 'invalid_response'
-  };
-  return map[code] || 'unknown';
-}
-
-function guestErrorToUserMessage(code, extra = {}) {
-  switch (code) {
-    case 'GUEST_MODE_DISABLED':
-      return 'Guest access is not available on this deployment right now. You can switch to "Use My Own Key" instead.';
-    case 'TURNSTILE_REQUIRED':
-      return 'Please complete the verification challenge, then try again.';
-    case 'TURNSTILE_FAILED':
-      return 'Verification failed. Please retry the challenge.';
-    case 'GUEST_DAILY_LIMIT_REACHED': {
-      const resets = extra.resetsAt ? new Date(extra.resetsAt).toLocaleString() : 'later today';
-      return `Guest access has reached today's allowance. You can try again after ${resets}, or continue using your own Gemini key.`;
-    }
-    case 'INVALID_INPUT':
-      return 'Your request could not be processed. Please check your input and try again.';
-    case 'INPUT_TOO_LARGE':
-      return 'Your image is too large for guest access. Compress it or use BYOK mode.';
-    case 'UNSUPPORTED_FILE_TYPE':
-      return 'That image type is not supported for guest access.';
-    case 'MODEL_UNAVAILABLE':
-      return 'The guest AI model is temporarily unavailable. Please try again shortly.';
-    case 'GEMINI_RATE_LIMIT':
-      return 'Too many requests right now. Please wait a moment and try again.';
-    case 'GEMINI_QUOTA_EXCEEDED':
-      return 'The guest service has reached its usage quota. Please try again later or use BYOK.';
-    case 'GEMINI_SAFETY_BLOCK':
-      return 'The AI declined to process this content.';
-    case 'GEMINI_SERVICE_UNAVAILABLE':
-      return "Google's AI service is temporarily unavailable. Your material was not saved by Open Study Deck.";
-    case 'SERVER_CONFIGURATION_ERROR':
-      return 'Guest access is temporarily misconfigured. Please use your own Gemini key.';
-    case 'RESPONSE_TOO_LONG':
-      return 'The generated study deck was too large to complete reliably. Try a shorter source, choose Summary mode, or split the material into smaller sections.';
-    case 'RESPONSE_INCOMPLETE':
-    case 'RESPONSE_INVALID_FORMAT':
-      return 'The AI returned an incomplete study deck. Please try again. If the source is very long, use a shorter section.';
-    case 'RESPONSE_EMPTY':
-      return "Google's AI service did not return usable study content. Please retry with clearer source material.";
-    default:
-      return 'Something went wrong. Please try again.';
-  }
-}
-
-// --- Input Tab Navigation ---
-function switchInputTab(tabType) {
-  State.activeTab = tabType;
-  trackAnalyticsEvent('input_mode_selected', { input_type: tabType });
-
-  if (tabType === 'image') {
-    DOM.tabImage.classList.add('active');
-    DOM.tabText.classList.remove('active');
-    DOM.imageWorkplace.classList.add('active');
-    DOM.textWorkplace.classList.remove('active');
-  } else {
-    DOM.tabText.classList.add('active');
-    DOM.tabImage.classList.remove('active');
-    DOM.textWorkplace.classList.add('active');
-    DOM.imageWorkplace.classList.remove('active');
-  }
-}
-
-// --- File Reading / Uploads ---
-function handleFileSelect(e) {
-  const files = e.target.files;
-  if (files && files.length > 0) {
-    processUploadedFile(files[0]);
-  }
-}
-
-function handleFileDrop(e) {
-  e.preventDefault();
-  DOM.dropZone.classList.remove('drag-over');
-  
-  const files = e.dataTransfer.files;
-  if (files && files.length > 0) {
-    processUploadedFile(files[0]);
-  }
-}
-
-function processUploadedFile(file) {
-  if (!file.type.match('image/jpeg') && !file.type.match('image/png')) {
-    showToast('Unsupported file type. Please upload a JPEG or PNG image.', 'error');
-    return;
-  }
-  
-  if (file.size > 10 * 1024 * 1024) {
-    showToast('File is too large. Max size is 10MB.', 'error');
-    return;
-  }
-  
-  const reader = new FileReader();
-  
-  reader.onload = (e) => {
-    const dataUrl = e.target.result;
-    
-    State.uploadedImageMimeType = file.type;
-    State.uploadedImageFileName = file.name;
-    State.uploadedImageBase64 = dataUrl.split(',')[1];
-    
-    DOM.previewImage.src = dataUrl;
-    DOM.previewFilename.textContent = file.name;
-    DOM.dropZonePreview.style.display = 'flex';
-    
-    showToast('Image successfully processed.', 'success', 2000);
-  };
-  
-  reader.onerror = () => {
-    showToast('Failed to read file. Please try again.', 'error');
-    clearUploadedImage();
-  };
-  
-  reader.readAsDataURL(file);
-}
-
-function clearUploadedImage() {
-  State.uploadedImageBase64 = null;
-  State.uploadedImageMimeType = null;
-  State.uploadedImageFileName = null;
-  DOM.fileInput.value = '';
-  DOM.dropZonePreview.style.display = 'none';
-  DOM.previewImage.src = '';
-  DOM.previewFilename.textContent = '';
-  setEmptyState();
-}
-
-// --- Textarea Handlers ---
-function handleTextInput(e) {
-  const text = e.target.value;
-  DOM.charCounter.textContent = `${text.length} characters`;
-  
-  if (text.length > 0) {
-    DOM.btnClearText.style.display = 'inline';
-  } else {
-    DOM.btnClearText.style.display = 'none';
+function loadDeck(deckId) {
+  const deck = State.history.find((d) => d.id === deckId);
+  if (!deck) {
     setEmptyState();
+    return;
+  }
+  State.activeDeckId = deckId;
+  $id('deck-title-display').textContent = deck.title;
+  const badge = $id('deck-mode-badge');
+  badge.hidden = false;
+  badge.dataset.mode = deck.mode;
+  badge.textContent = { summary: 'Summary', eli5: 'ELI5', notes: 'Outline', flashcards: 'Flashcards' }[deck.mode] || 'Deck';
+
+  const card = $id('study-card');
+  card.dataset.mode = deck.mode;
+  const wrapper = $id('card-content-wrapper');
+  try {
+    wrapper.innerHTML = renderDeckHtml(deck);
+  } catch (err) {
+    console.error('Deck render failed', err);
+    showToast('This deck couldn’t be displayed. It may be damaged.', 'error');
+    setEmptyState();
+    return;
+  }
+  setCanvasState('content');
+  setDeckActionsEnabled(deck);
+  library?.setActive(deckId);
+
+  card.classList.remove('is-truncated');
+  if (wrapper.scrollHeight > TRUNCATE_HEIGHT) card.classList.add('is-truncated');
+}
+
+/* --------------------------------------------------------------------------
+   Generation
+   -------------------------------------------------------------------------- */
+let stepTimers = [];
+function setGenerationLoadingState(active) {
+  State.isGenerating = active;
+  const btn = $id('generate-btn');
+  btn.disabled = active;
+  btn.setAttribute('aria-busy', String(active));
+  btn.querySelector('.btn-generate-label').textContent = active ? 'Generating…' : 'Generate deck';
+  btn.querySelector('.icon-sparkles').classList.toggle('spinning', active);
+
+  stepTimers.forEach(clearTimeout);
+  stepTimers = [];
+  const steps = $$('#gen-steps li');
+
+  if (active) {
+    setCanvasState('loading');
+    setDeckActionsEnabled(null);
+    const setStep = (i) => steps.forEach((li, j) => {
+      li.classList.toggle('is-done', j < i);
+      li.classList.toggle('is-active', j === i);
+    });
+    setStep(0);
+    stepTimers.push(setTimeout(() => setStep(1), 1400));
+    stepTimers.push(setTimeout(() => setStep(2), 4200));
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      $id('studio-output').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  } else {
+    steps.forEach((li) => li.classList.remove('is-active', 'is-done'));
   }
 }
 
-function clearTextArea() {
-  DOM.textInputField.value = '';
-  DOM.charCounter.textContent = '0 characters';
-  DOM.btnClearText.style.display = 'none';
-  setEmptyState();
-}
-
-// --- Gemini Generation Process ---
-
-// Reads and validates the active input tab. Returns null (after showing a
-// toast) if nothing usable was provided; shared by both the guest and BYOK
-// generation paths so validation never drifts between them.
 function gatherGenerationInput() {
   if (State.activeTab === 'image') {
     if (!State.uploadedImageBase64) {
-      showToast('Please upload or drag an image containing textbooks/notes.', 'warning');
+      showToast('Add an image of your notes or textbook first.', 'warning');
+      $id('drop-zone').focus();
       return null;
     }
     return {
       inputType: 'image',
-      sourceContext: `${State.uploadedImageFileName}`,
+      sourceContext: State.uploadedImageFileName || 'image',
       imageBase64: State.uploadedImageBase64,
       imageMimeType: State.uploadedImageMimeType
     };
   }
-
-  const rawText = DOM.textInputField.value.trim();
-  if (!rawText) {
-    showToast('Please paste notes or textbook excerpts in the text workstation.', 'warning');
-    DOM.textInputField.focus();
+  const field = $id('text-input-field');
+  const text = field.value.trim();
+  if (!text) {
+    showToast('Paste some notes or textbook text first.', 'warning');
+    field.focus();
     return null;
   }
   return {
     inputType: 'text',
-    sourceContext: rawText.length > 30 ? rawText.substring(0, 27) + '...' : rawText,
-    text: rawText
+    sourceContext: text.length > 30 ? `${text.substring(0, 27)}…` : text,
+    text
   };
+}
+
+function finishGeneration(parsedData, input, accessMode) {
+  const deck = {
+    id: newDeckId(),
+    title: parsedData.title || 'Untitled study deck',
+    subtitle: parsedData.subtitle || `Source: ${input.sourceContext}`,
+    mode: State.selectedMode,
+    data: parsedData,
+    sourceType: input.inputType,
+    accessMode,
+    timestamp: Date.now()
+  };
+  State.history.unshift(deck);
+  saveHistory();
+  withViewTransition(() => loadDeck(deck.id));
+  showToast(
+    deck.mode === 'flashcards' ? 'Deck ready — press Study to review your flashcards.' : 'Deck ready and saved to your library.',
+    'success'
+  );
+  trackAnalyticsEvent('generation_succeeded', { access_mode: accessMode, study_mode: State.selectedMode, input_type: input.inputType });
+  maybeNudgeSupport();
+}
+
+function restoreAfterFailure() {
+  if (State.activeDeckId) loadDeck(State.activeDeckId);
+  else setEmptyState();
 }
 
 function handleGenerateDeck() {
-  const checkedMode = document.querySelector('input[name="study-mode"]:checked');
-  State.selectedMode = checkedMode ? checkedMode.value : 'summary';
-
-  if (State.accessMode === 'guest') {
-    handleGuestGeneration();
-  } else {
-    handleByokGeneration();
-  }
+  if (State.isGenerating) return;
+  const checked = $('input[name="study-mode"]:checked');
+  State.selectedMode = checked ? checked.value : 'summary';
+  if (State.accessMode === 'guest') handleGuestGeneration();
+  else handleByokGeneration();
 }
 
-// --- BYOK generation: browser -> Google Gemini directly ---
-async function handleByokGeneration() {
-  if (!State.apiKey) {
-    showToast('API Key is missing. Configure it in settings or the top right corner.', 'error');
-    // Open API modal directly for them to configure
-    document.getElementById('api-modal').style.display = 'flex';
-    setTimeout(() => {
-      const modalInput = document.getElementById('api-key-input-modal');
-      if (modalInput) modalInput.focus();
-    }, 300);
-    return;
-  }
-
-  const input = gatherGenerationInput();
-  if (!input) return;
-
-  const payloadObject = input.inputType === 'image'
-    ? { inlineData: { data: input.imageBase64, mimeType: input.imageMimeType } }
-    : input.text;
-
-  const sourceLength = input.inputType === 'text' ? input.text.length : 0;
-
-  trackAnalyticsEvent('generation_started', { access_mode: 'byok', study_mode: State.selectedMode, input_type: input.inputType });
-  setGenerationLoadingState(true);
-
-  // Validate the saved/selected model again right before generation.
-  const model = syncSelectedModel(State.selectedModel);
-
-  try {
-    const ai = new GoogleGenAI({ apiKey: State.apiKey });
-    const result = await generateByokDeck({
-      ai,
-      model,
-      payloadObject,
-      mode: State.selectedMode,
-      subjectContext: State.focusSubjectContext,
-      sourceLength
-    });
-    const parsedData = result.data;
-
-    const deckRecord = {
-      id: 'deck_' + Date.now(),
-      title: parsedData.title || 'Untitled Study Deck',
-      subtitle: parsedData.subtitle || `Source: ${input.sourceContext}`,
-      mode: State.selectedMode,
-      data: parsedData,
-      sourceType: input.inputType,
-      accessMode: 'byok',
-      timestamp: Date.now()
-    };
-
-    State.history.unshift(deckRecord);
-    saveHistory();
-    loadDeck(deckRecord.id);
-
-    showToast('Study Card generated successfully!', 'success');
-    trackAnalyticsEvent('generation_succeeded', { access_mode: 'byok', study_mode: State.selectedMode, input_type: input.inputType });
-  } catch (err) {
-    let errorMsg;
-    let failureCategory;
-
-    if (err.responseIssue) {
-      const mapped = mapResponseIssueToByokMessage(err.responseIssue, err.completion);
-      errorMsg = mapped.message;
-      failureCategory = mapped.failureCategory;
-    } else {
-      const mapped = mapByokErrorToFailure(err);
-      errorMsg = mapped.message;
-      failureCategory = mapped.failureCategory;
-    }
-
-    // Safe diagnostic only — HTTP status and our own category, never the
-    // key, the raw Google error body, or request/generated content.
-    console.error(`BYOK Gemini API error — category=${failureCategory} status=${err && typeof err.status === 'number' ? err.status : 'n/a'}`);
-
-    showToast(errorMsg, 'error', 6000);
-    trackAnalyticsEvent('generation_failed', { access_mode: 'byok', failure_category: failureCategory });
-
-    if (!State.activeDeckId) {
-      setEmptyState();
-    } else {
-      loadDeck(State.activeDeckId);
-    }
-  } finally {
-    setGenerationLoadingState(false);
-  }
-}
-
-// Maps an internal response-classification issue to the same quality of
-// actionable message the guest endpoint returns, without routing the
-// personal BYOK key through the guest endpoint or its error-code system.
 function mapResponseIssueToByokMessage(issue, completion) {
   const tooLong = {
-    message: 'The generated study deck was too large to complete reliably. Try a shorter source, choose Summary mode, or split the material into smaller sections.',
+    message: 'The deck was too large to finish reliably. Try a shorter source, Summary mode, or split the material into smaller parts.',
     failureCategory: 'response_too_long'
   };
   const invalidResponse = {
-    message: 'The AI returned an incomplete study deck. Please try again. If the source is very long, use a shorter section.',
+    message: 'The AI returned an incomplete deck. Please try again — for very long sources, use a shorter section.',
     failureCategory: 'invalid_response'
   };
-
   switch (issue) {
     case RESPONSE_ISSUE.SAFETY_BLOCK:
       return { message: 'The AI declined to process this content.', failureCategory: 'safety_block' };
     case RESPONSE_ISSUE.EMPTY:
-      return {
-        message: "Google's AI service did not return usable study content. Please retry with clearer source material.",
-        failureCategory: 'invalid_response'
-      };
+      return { message: 'Google’s AI service didn’t return usable study content. Try again with clearer source material.', failureCategory: 'invalid_response' };
     case RESPONSE_ISSUE.MAX_TOKENS_NO_TEXT:
       return tooLong;
     case RESPONSE_ISSUE.TRUNCATED_JSON:
@@ -1260,20 +256,63 @@ function mapResponseIssueToByokMessage(issue, completion) {
   }
 }
 
-// --- Guest generation: browser -> Open Study Deck Cloudflare Function -> Google Gemini ---
+// BYOK: browser -> Google Gemini directly.
+async function handleByokGeneration() {
+  if (!State.apiKey) {
+    showToast('Add your Gemini API key to generate with your own quota.', 'info', 5000);
+    openApiKeyDialog();
+    return;
+  }
+  const input = gatherGenerationInput();
+  if (!input) return;
+
+  const payloadObject = input.inputType === 'image'
+    ? { inlineData: { data: input.imageBase64, mimeType: input.imageMimeType } }
+    : input.text;
+  const sourceLength = input.inputType === 'text' ? input.text.length : 0;
+
+  trackAnalyticsEvent('generation_started', { access_mode: 'byok', study_mode: State.selectedMode, input_type: input.inputType });
+  setGenerationLoadingState(true);
+  const model = syncSelectedModel(State.selectedModel);
+
+  try {
+    // Bundled from npm and loaded only when needed.
+    const { GoogleGenAI } = await import('@google/genai');
+    const ai = new GoogleGenAI({ apiKey: State.apiKey });
+    const result = await generateByokDeck({
+      ai,
+      model,
+      payloadObject,
+      mode: State.selectedMode,
+      subjectContext: State.focusSubjectContext,
+      sourceLength
+    });
+    setGenerationLoadingState(false);
+    finishGeneration(result.data, input, 'byok');
+  } catch (err) {
+    const mapped = err && err.responseIssue
+      ? mapResponseIssueToByokMessage(err.responseIssue, err.completion)
+      : mapByokErrorToFailure(err);
+    // Safe diagnostic only — never the key, the raw Google error body, or content.
+    console.error(`BYOK Gemini API error — category=${mapped.failureCategory} status=${err && typeof err.status === 'number' ? err.status : 'n/a'}`);
+    showToast(mapped.message, 'error', 7000);
+    trackAnalyticsEvent('generation_failed', { access_mode: 'byok', failure_category: mapped.failureCategory });
+    setGenerationLoadingState(false);
+    restoreAfterFailure();
+  }
+}
+
+// Guest: browser -> Open Study Deck Cloudflare Function -> Google Gemini.
 async function handleGuestGeneration() {
   if (!State.guestConfigLoaded) {
-    showToast('Checking guest availability — please try again in a moment.', 'info');
+    showToast('Still checking guest availability — try again in a moment.', 'info');
     return;
   }
   if (!State.guestConfig.guestModeEnabled || !State.guestConfig.turnstileSiteKey) {
-    // Guest generation must fail closed here too — syncAccessModeUI() should
-    // already have disabled the radio and switched to BYOK, but this is the
-    // authoritative guard in case that hasn't run yet.
-    const message = State.guestConfigUnavailable
-      ? 'Guest Access is temporarily unavailable because its configuration could not be loaded. You can use BYOK or try again later.'
-      : 'Guest Access is currently disabled. You can continue using your own Gemini key.';
-    showToast(message, 'error', 6000);
+    // Authoritative guard: fail closed even if the UI hasn't switched yet.
+    showToast(State.guestConfigUnavailable
+      ? 'Guest access is unavailable right now. You can use your own Gemini key or try again later.'
+      : 'Guest access is turned off on this site. You can use your own Gemini key.', 'error', 6000);
     return;
   }
 
@@ -1281,28 +320,24 @@ async function handleGuestGeneration() {
   if (!input) return;
 
   if (input.inputType === 'text' && input.text.length > MAX_TEXT_INPUT_LENGTH) {
-    showToast(`Guest text input is limited to ${MAX_TEXT_INPUT_LENGTH.toLocaleString()} characters. Please shorten it or use BYOK.`, 'warning');
+    showToast(`Guest text is limited to ${MAX_TEXT_INPUT_LENGTH.toLocaleString()} characters. Shorten it or use your own key.`, 'warning');
     return;
   }
-
   if (input.inputType === 'image') {
     if (!ALLOWED_IMAGE_MIME_TYPES.includes(input.imageMimeType)) {
-      showToast('That image type is not supported for guest access. Use JPEG, PNG, or WebP.', 'warning');
+      showToast('That image type isn’t supported for guest access. Use JPEG, PNG or WebP.', 'warning');
       return;
     }
-    const approxBytes = Math.floor((input.imageBase64.length * 3) / 4);
-    if (approxBytes > MAX_GUEST_IMAGE_BYTES) {
-      showToast('Your image is too large for guest access. Compress it or use BYOK mode.', 'warning');
+    if (Math.floor((input.imageBase64.length * 3) / 4) > MAX_GUEST_IMAGE_BYTES) {
+      showToast('That image is too large for guest access. Try a smaller image or use your own key.', 'warning');
       return;
     }
   }
 
   if (!State.turnstileToken) {
-    if (DOM.guestStatusMessage) {
-      DOM.guestStatusMessage.textContent = 'Please complete the verification challenge above before generating.';
-      DOM.guestStatusMessage.classList.add('is-error');
-    }
-    showToast('Please complete the verification challenge, then try again.', 'warning');
+    setGuestMessage('Complete the verification check above, then generate.', true);
+    showToast('Please complete the verification check first.', 'warning');
+    $id('turnstile-container')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
 
@@ -1312,11 +347,8 @@ async function handleGuestGeneration() {
     subjectContext: State.focusSubjectContext,
     turnstileToken: State.turnstileToken
   };
-  if (input.inputType === 'image') {
-    requestBody.image = { data: input.imageBase64, mimeType: input.imageMimeType };
-  } else {
-    requestBody.text = input.text;
-  }
+  if (input.inputType === 'image') requestBody.image = { data: input.imageBase64, mimeType: input.imageMimeType };
+  else requestBody.text = input.text;
 
   trackAnalyticsEvent('generation_started', { access_mode: 'guest', study_mode: State.selectedMode, input_type: input.inputType });
   setGenerationLoadingState(true);
@@ -1327,691 +359,432 @@ async function handleGuestGeneration() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(requestBody)
     });
-
     const payload = await res.json().catch(() => null);
 
     if (!res.ok || !payload || !payload.data) {
       const code = (payload && payload.error && payload.error.code) || 'UNKNOWN_ERROR';
-      const extra = (payload && payload.error) || {};
-      const message = guestErrorToUserMessage(code, extra);
-
-      showToast(message, 'error', 6000);
+      const message = guestErrorToUserMessage(code, (payload && payload.error) || {});
       trackAnalyticsEvent('generation_failed', { access_mode: 'guest', failure_category: mapGuestErrorToFailureCategory(code) });
+      setGenerationLoadingState(false);
 
       if (code === 'GUEST_DAILY_LIMIT_REACHED') {
         State.guestUsageRemaining = 0;
         trackAnalyticsEvent('guest_quota_exhausted', {});
-      }
-      if (DOM.guestStatusMessage) {
-        DOM.guestStatusMessage.textContent = message;
-        DOM.guestStatusMessage.classList.add('is-error');
-      }
-      syncAccessModeUI();
-
-      if (!State.activeDeckId) {
-        setEmptyState();
+        showToast(message, 'error', 9000, { action: { label: 'Use my key', onClick: () => { setAccessMode('byok'); if (!State.apiKey) openApiKeyDialog(); } } });
       } else {
-        loadDeck(State.activeDeckId);
+        showToast(message, 'error', 7000);
       }
+      setGuestMessage(message, true);
+      syncAccessModeUI();
+      restoreAfterFailure();
       return;
     }
-
-    const parsedData = payload.data;
-    const deckRecord = {
-      id: 'deck_' + Date.now(),
-      title: parsedData.title || 'Untitled Study Deck',
-      subtitle: parsedData.subtitle || `Source: ${input.sourceContext}`,
-      mode: State.selectedMode,
-      data: parsedData,
-      sourceType: input.inputType,
-      accessMode: 'guest',
-      timestamp: Date.now()
-    };
-
-    State.history.unshift(deckRecord);
-    saveHistory();
-    loadDeck(deckRecord.id);
 
     if (payload.usage && typeof payload.usage.remaining === 'number') {
       State.guestUsageRemaining = payload.usage.remaining;
     }
-    if (DOM.guestStatusMessage) {
-      DOM.guestStatusMessage.textContent = '';
-      DOM.guestStatusMessage.classList.remove('is-error');
-    }
+    setGuestMessage('');
     syncAccessModeUI();
-
-    showToast('Study Card generated successfully!', 'success');
-    trackAnalyticsEvent('generation_succeeded', { access_mode: 'guest', study_mode: State.selectedMode, input_type: input.inputType });
+    setGenerationLoadingState(false);
+    finishGeneration(payload.data, input, 'guest');
   } catch (err) {
-    showToast('Network error while contacting the guest generation service. Please try again.', 'error', 6000);
+    showToast('Network error while contacting the guest service. Check your connection and try again.', 'error', 6000);
     trackAnalyticsEvent('generation_failed', { access_mode: 'guest', failure_category: 'network' });
-    if (!State.activeDeckId) {
-      setEmptyState();
-    } else {
-      loadDeck(State.activeDeckId);
-    }
+    setGenerationLoadingState(false);
+    restoreAfterFailure();
   } finally {
     resetTurnstileWidget();
-    setGenerationLoadingState(false);
   }
 }
 
-// --- Toggle Generation UI states ---
-function setGenerationLoadingState(active) {
-  State.isGenerating = active;
-  
-  if (active) {
-    DOM.generateBtn.disabled = true;
-    DOM.generateBtn.querySelector('span').textContent = 'Analyzing...';
-    DOM.generateBtn.querySelector('.icon-sparkles').classList.add('spinning');
-    
-    DOM.cardEmptyState.style.display = 'none';
-    DOM.cardContentWrapper.style.display = 'none';
-    DOM.cardLoadingState.style.display = 'block';
-    
-    DOM.exportPngBtn.disabled = true;
-    DOM.expandFullscreenBtn.disabled = true;
-  } else {
-    DOM.generateBtn.disabled = false;
-    DOM.generateBtn.querySelector('span').textContent = 'Analyze & Generate';
-    DOM.generateBtn.querySelector('.icon-sparkles').classList.remove('spinning');
-    DOM.cardLoadingState.style.display = 'none';
-  }
-}
-
-function setEmptyState() {
-  DOM.cardEmptyState.style.display = 'flex';
-  DOM.cardContentWrapper.style.display = 'none';
-  DOM.cardLoadingState.style.display = 'none';
-  DOM.deckTitleDisplay.textContent = 'Untitled Study Deck';
-  DOM.exportPngBtn.disabled = true;
-  DOM.expandFullscreenBtn.disabled = true;
-  DOM.studyCard.classList.remove('is-truncated');
-  State.activeDeckId = null;
-}
-
-// --- Dynamic History Library Grid Rendering ---
-function renderHistory() {
-  const container = DOM.historyList;
-  container.innerHTML = '';
-  
-  if (State.history.length === 0) {
-    container.innerHTML = `
-      <div class="history-empty">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-          <line x1="9" y1="9" x2="15" y2="9"></line>
-          <line x1="9" y1="13" x2="15" y2="13"></line>
-          <line x1="9" y1="17" x2="13" y2="17"></line>
-        </svg>
-        <h3>No Generated Decks Found</h3>
-        <p>Go to the studio workstation above and generate cards to start building your offline study list.</p>
-      </div>
-    `;
-    DOM.clearHistoryBtn.style.display = 'none';
-    return;
-  }
-  
-  DOM.clearHistoryBtn.style.display = 'inline-block';
-  
-  State.history.forEach(deck => {
-    const card = document.createElement('div');
-    card.className = 'library-item-card';
-    if (deck.id === State.activeDeckId) card.classList.add('active');
-    card.dataset.id = deck.id;
-    
-    const modeLabel = getModeLabel(deck.mode);
-    const dateFormatted = new Date(deck.timestamp).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-    
-    card.innerHTML = `
-      <div class="library-card-top">
-        <span class="library-card-badge">${escapeHtml(modeLabel)}</span>
-        <h4 class="library-card-title">${escapeHtml(deck.title)}</h4>
-        <span class="library-card-meta">${escapeHtml(deck.subtitle)}</span>
-      </div>
-      <div class="library-card-actions">
-        <span class="library-card-meta" style="margin-right: auto;">${dateFormatted}</span>
-        <button class="lib-action-btn load" data-tooltip="Load into Workstation" aria-label="Load Deck">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <polyline points="9 21 3 21 3 15"></polyline>
-            <line x1="21" y1="3" x2="14" y2="10"></line>
-            <line x1="3" y1="21" x2="10" y2="14"></line>
-          </svg>
-        </button>
-        <button class="lib-action-btn delete" data-tooltip="Delete Card" aria-label="Delete Deck">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-        </button>
-      </div>
-    `;
-    
-    // Clicking card triggers load and scrolls up smoothly to studio
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('.delete') || e.target.closest('.lib-action-btn')) return;
-      loadSavedDeck(deck.id);
-    });
-    
-    card.querySelector('.load').addEventListener('click', (e) => {
-      e.stopPropagation();
-      loadSavedDeck(deck.id);
-    });
-    
-    card.querySelector('.delete').addEventListener('click', (e) => {
-      e.stopPropagation();
-      handleDeleteHistoryItem(deck.id);
-    });
-    
-    container.appendChild(card);
-  });
-}
-
-function loadSavedDeck(deckId) {
-  loadDeck(deckId);
-  showToast('Study Card loaded in Studio.', 'success', 2000);
-  const studioSec = document.getElementById('studio-section');
-  if (studioSec) {
-    studioSec.scrollIntoView({ behavior: 'smooth' });
-  }
-}
-
-// --- Deck Rendering Engine ---
-function loadDeck(deckId) {
-  const deck = State.history.find(d => d.id === deckId);
+/* --------------------------------------------------------------------------
+   Exports & full-screen view
+   -------------------------------------------------------------------------- */
+async function runExport(kind, canvasEl = $id('card-canvas')) {
+  const deck = activeDeck();
   if (!deck) {
-    setEmptyState();
+    showToast('Generate or open a deck first.', 'warning');
     return;
   }
-  
-  State.activeDeckId = deckId;
-  DOM.deckTitleDisplay.textContent = deck.title;
-  DOM.studyCard.dataset.mode = deck.mode;
-  
-  // Highlight active deck card in the library
-  document.querySelectorAll('.library-item-card').forEach(item => {
-    if (item.dataset.id === deckId) {
-      item.classList.add('active');
-    } else {
-      item.classList.remove('active');
-    }
-  });
-  
-  const contentWrapper = DOM.cardContentWrapper;
-  contentWrapper.innerHTML = '';
-  
-  const headerHtml = `
-    <div class="card-header">
-      <div class="card-header-top">
-        <h2 class="card-main-title">${escapeHtml(deck.title)}</h2>
-        <span class="mode-badge">${escapeHtml(getModeLabel(deck.mode))}</span>
-      </div>
-      <div class="card-subheader">${escapeHtml(deck.subtitle)}</div>
-    </div>
-  `;
-  
-  let bodyHtml = '';
-  const d = deck.data;
-  
-  if (deck.mode === 'summary') {
-    let bullets = '<ul class="summary-bullets-list">';
-    d.bullets.forEach(b => {
-      bullets += `
-        <li class="summary-bullet-item">
-          <span class="bullet-label">${escapeHtml(b.label)}</span>
-          <span class="bullet-text">${escapeHtml(b.content)}</span>
-        </li>
-      `;
-    });
-    bullets += '</ul>';
-    
-    const takeaway = `
-      <div class="takeaway-container">
-        <div class="takeaway-title">Core Takeaway</div>
-        <div class="takeaway-text">${escapeHtml(d.takeaway)}</div>
-      </div>
-    `;
-    bodyHtml = `<div class="card-body">${bullets}${takeaway}</div>`;
-    
-  } else if (deck.mode === 'eli5') {
-    const analogy = `
-      <div class="eli5-analogy-box">
-        <div class="analogy-header">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="12" y1="16" x2="12" y2="12"></line>
-            <line x1="12" y1="8" x2="12.01" y2="8"></line>
-          </svg>
-          <span>Analogy: ${escapeHtml(d.analogyTitle)}</span>
-        </div>
-        <div class="analogy-body">${escapeHtml(d.analogy)}</div>
-      </div>
-    `;
-    
-    const explanation = `
-      <div class="eli5-explanation">
-        ${escapeHtml(d.simpleExplanation)}
-      </div>
-    `;
-    
-    const funfact = `
-      <div class="eli5-funfact">
-        <div class="funfact-title">Fun Fact</div>
-        <div class="funfact-body">${escapeHtml(d.funFact)}</div>
-      </div>
-    `;
-    
-    bodyHtml = `<div class="card-body">${analogy}${explanation}${funfact}</div>`;
-    
-  } else if (deck.mode === 'notes') {
-    let sectionsHtml = '<div class="outline-sections-container">';
-    d.sections.forEach(sec => {
-      sectionsHtml += `
-        <div class="outline-section">
-          <h3 class="outline-section-header">${escapeHtml(sec.header)}</h3>
-      `;
-      
-      sec.subsections.forEach(sub => {
-        sectionsHtml += `
-          <div class="outline-subsection">
-            <h4 class="outline-subsection-header">${escapeHtml(sub.subHeader)}</h4>
-            <ul class="outline-bullets-list">
-        `;
-        
-        sub.bullets.forEach(b => {
-          sectionsHtml += `
-            <li class="outline-bullet-item">${escapeHtml(b)}</li>
-          `;
-        });
-        
-        sectionsHtml += `
-            </ul>
-          </div>
-        `;
-      });
-      
-      sectionsHtml += `</div>`; // Close outline-section
-    });
-    sectionsHtml += '</div>';
-    
-    bodyHtml = `<div class="card-body">${sectionsHtml}</div>`;
-    
-  } else if (deck.mode === 'flashcards') {
-    let grid = '<div class="flashcards-grid">';
-    d.cards.forEach((c, idx) => {
-      grid += `
-        <div class="flashcard-item" data-index="${idx}">
-          <div class="flashcard-inner">
-            <div class="flashcard-front">
-              <span class="flashcard-role-label">Question ${idx + 1}</span>
-              <p class="flashcard-text">${escapeHtml(c.question)}</p>
-              <span class="flip-hint">Click to reveal</span>
-            </div>
-            <div class="flashcard-back">
-              <span class="flashcard-role-label">Answer</span>
-              <p class="flashcard-text">${escapeHtml(c.answer)}</p>
-              <span class="flip-hint">Click to flip</span>
-            </div>
-          </div>
-        </div>
-      `;
-    });
-    grid += '</div>';
-    bodyHtml = `<div class="card-body">${grid}</div>`;
-  }
-  
-  const footerHtml = `
-    <div class="card-footer">
-      <span>Open Study Deck</span>
-      <span>Zero Paywall AI Studio</span>
-    </div>
-  `;
-  
-  contentWrapper.innerHTML = headerHtml + bodyHtml + footerHtml;
-  
-  if (deck.mode === 'flashcards') {
-    contentWrapper.querySelectorAll('.flashcard-item').forEach(card => {
-      card.addEventListener('click', () => {
-        card.classList.toggle('flipped');
-      });
-    });
-  }
-  
-  DOM.cardEmptyState.style.display = 'none';
-  DOM.cardLoadingState.style.display = 'none';
-  DOM.cardContentWrapper.style.display = 'block';
-  DOM.exportPngBtn.disabled = false;
-  DOM.expandFullscreenBtn.disabled = false;
-
-  // Clear any existing truncation first so we measure the natural scrollHeight
-  DOM.studyCard.classList.remove('is-truncated');
-  
-  // Use scrollHeight of cardContentWrapper to check if the generated content is large
-  const contentHeight = DOM.cardContentWrapper.scrollHeight;
-  if (contentHeight > 450) {
-    DOM.studyCard.classList.add('is-truncated');
-  }
-}
-
-function handleDeleteHistoryItem(id) {
-  State.history = State.history.filter(item => item.id !== id);
-  saveHistory();
-  showToast('Study Card deleted from local history.', 'info');
-  
-  if (State.activeDeckId === id) {
-    if (State.history.length > 0) {
-      loadDeck(State.history[0].id);
-    } else {
-      setEmptyState();
-    }
-  }
-}
-
-function handleClearAllHistory() {
-  if (confirm('Are you sure you want to clear your local generation history? This action is irreversible.')) {
-    State.history = [];
-    saveHistory();
-    setEmptyState();
-    showToast('Cleared all local study card records.', 'info');
-  }
-}
-
-// --- Reusable PNG export helper ---
-async function exportElementToPng(targetElement, title, mode) {
-  showToast('Exporting card as high-resolution PNG...', 'info');
-  
-  const flippedCards = targetElement.querySelectorAll('.flashcard-item.flipped');
-  flippedCards.forEach(c => c.classList.remove('flipped'));
-  
-  await new Promise(resolve => setTimeout(resolve, 300));
-  
-  const canvasConfig = {
-    scale: 2.5, // Crisp 2.5x upscale
-    useCORS: true,
-    backgroundColor: null,
-    scrollX: 0,
-    scrollY: 0,
-    windowWidth: document.documentElement.offsetWidth,
-    windowHeight: document.documentElement.offsetHeight,
-    onclone: (clonedDoc) => {
-      const canvasClone = clonedDoc.querySelector('.card-canvas');
-      if (canvasClone) {
-        canvasClone.style.boxShadow = 'none';
-      }
-      const studyCardClone = clonedDoc.querySelector('.study-card');
-      if (studyCardClone) {
-        studyCardClone.classList.remove('is-truncated');
-      }
-    }
-  };
-  
+  const track = (type) => trackAnalyticsEvent('deck_exported', { export_type: type, study_mode: deck.mode });
   try {
-    const canvas = await window.html2canvas(targetElement, canvasConfig);
-    const dataUrl = canvas.toDataURL('image/png');
-    
-    const downloadLink = document.createElement('a');
-    const sanitizedTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadLink.download = `OpenStudyDeck-${sanitizedTitle}-${mode}.png`;
-    downloadLink.href = dataUrl;
-    
-    document.body.appendChild(downloadLink);
-    downloadLink.click();
-    document.body.removeChild(downloadLink);
-
-    showToast('PNG Card exported successfully!', 'success');
-    trackAnalyticsEvent('deck_exported', { export_type: 'png', study_mode: mode });
+    if (kind === 'png') {
+      showToast('Preparing a high-resolution PNG…', 'info', 2000);
+      await exportPng(canvasEl, deck);
+      showToast('PNG downloaded.', 'success');
+      track('png');
+    } else if (kind === 'copy-image') {
+      await copyImage(canvasEl);
+      showToast('Image copied to your clipboard.', 'success');
+      track('copy_image');
+    } else if (kind === 'markdown') {
+      exportMarkdown(deck);
+      showToast('Markdown downloaded.', 'success');
+      track('markdown');
+    } else if (kind === 'anki') {
+      if (exportAnki(deck)) {
+        showToast('Anki CSV downloaded. In Anki, choose File → Import.', 'success', 6000);
+        track('anki_csv');
+      } else {
+        showToast('Anki export works with Flashcards decks.', 'info');
+      }
+    } else if (kind === 'share') {
+      await shareDeck(canvasEl, deck);
+      track('share');
+    }
   } catch (err) {
-    console.error('HTML2Canvas export failed:', err);
-    showToast('Export failed. Please try again.', 'error');
-  } finally {
-    flippedCards.forEach(c => c.classList.add('flipped'));
+    if (err && err.name === 'AbortError') return;
+    console.error('Export failed', err && err.message);
+    showToast(kind === 'copy-image' ? 'Your browser blocked copying the image. Try Download PNG instead.' : 'Export failed. Please try again.', 'error');
   }
 }
 
-// --- html2canvas PNG export ---
-async function handlePngExport() {
-  const activeDeck = State.history.find(d => d.id === State.activeDeckId);
-  if (!activeDeck) {
-    showToast('No active deck to export.', 'warning');
+function openFullscreenView() {
+  const deck = activeDeck();
+  if (!deck) return;
+  const container = $id('fullscreen-canvas-container');
+  container.innerHTML = '';
+  const clone = $id('card-canvas').cloneNode(true);
+  clone.id = 'fullscreen-card-canvas';
+  clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  clone.querySelector('.study-card')?.classList.remove('is-truncated');
+  clone.querySelector('.study-card-expand-overlay')?.remove();
+  bindFlashcardFlips(clone);
+  container.appendChild(clone);
+  $id('fullscreen-title').textContent = deck.title;
+  $id('fullscreen-review').hidden = deck.mode !== 'flashcards';
+  openDialog('fullscreen-modal');
+}
+
+/* --------------------------------------------------------------------------
+   Library actions
+   -------------------------------------------------------------------------- */
+function openDeckFromLibrary(id) {
+  withViewTransition(() => loadDeck(id));
+  scrollToSection('studio');
+}
+
+function startReview(id = State.activeDeckId) {
+  const deck = State.history.find((d) => d.id === id);
+  if (!deck || deck.mode !== 'flashcards') {
+    showToast('Study mode works with Flashcards decks.', 'info');
     return;
   }
-  
-  DOM.exportPngBtn.disabled = true;
-  try {
-    await exportElementToPng(DOM.cardCanvas, activeDeck.title, activeDeck.mode);
-  } finally {
-    DOM.exportPngBtn.disabled = false;
-  }
+  if (!review.start(deck)) showToast('This deck has no flashcards to study.', 'warning');
 }
 
-// --- Full Screen Modal PNG Export ---
-async function handleFullscreenPngExport() {
-  const activeDeck = State.history.find(d => d.id === State.activeDeckId);
-  if (!activeDeck) return;
-  const cloneCanvas = document.getElementById('fullscreen-card-canvas');
-  if (!cloneCanvas) return;
-  
-  const downloadBtn = document.getElementById('fullscreen-download-png');
-  downloadBtn.disabled = true;
-  try {
-    await exportElementToPng(cloneCanvas, activeDeck.title, activeDeck.mode);
-  } finally {
-    downloadBtn.disabled = false;
-  }
-}
+function renameInline(id) {
+  const deck = State.history.find((d) => d.id === id);
+  const card = $(`.library-card[data-id="${CSS.escape(id)}"]`);
+  const title = card && card.querySelector('.library-card-title');
+  if (!deck || !title) return;
 
-// --- Full Screen View Handler ---
-function openFullscreenView() {
-  const activeDeck = State.history.find(d => d.id === State.activeDeckId);
-  if (!activeDeck) return;
-  
-  const modal = document.getElementById('fullscreen-modal');
-  const container = document.getElementById('fullscreen-canvas-container');
-  if (!modal || !container) return;
-  
-  container.innerHTML = '';
-  
-  // Clone the canvas
-  const canvasClone = DOM.cardCanvas.cloneNode(true);
-  canvasClone.id = 'fullscreen-card-canvas';
-  
-  // Remove truncation class from study-card clone so it displays in full height
-  const studyCardClone = canvasClone.querySelector('.study-card');
-  if (studyCardClone) {
-    studyCardClone.classList.remove('is-truncated');
-  }
-  
-  // Re-attach card flip listeners on the clone
-  canvasClone.querySelectorAll('.flashcard-item').forEach(card => {
-    card.addEventListener('click', () => {
-      card.classList.toggle('flipped');
-    });
-  });
-  
-  container.appendChild(canvasClone);
-  modal.style.display = 'flex';
-}
+  const input = document.createElement('input');
+  input.className = 'input';
+  input.value = deck.title;
+  input.maxLength = 160;
+  input.setAttribute('aria-label', 'Deck name');
+  const openBtn = card.querySelector('.library-card-open');
+  openBtn.replaceWith(input);
+  input.focus();
+  input.select();
 
-// --- Text Document (Markdown) Export ---
-function handleTextDownload() {
-  const activeDeck = State.history.find(d => d.id === State.activeDeckId);
-  if (!activeDeck) return;
-  
-  let mdText = `# ${activeDeck.title}\n`;
-  if (activeDeck.subtitle) {
-    mdText += `## ${activeDeck.subtitle}\n\n`;
-  }
-  
-  const modeLabel = getModeLabel(activeDeck.mode);
-  mdText += `Study Mode: ${modeLabel}\n`;
-  mdText += `Generated via Open Study Deck\n`;
-  mdText += `========================================\n\n`;
-  
-  const d = activeDeck.data;
-  if (activeDeck.mode === 'summary') {
-    d.bullets.forEach((b, idx) => {
-      mdText += `${idx + 1}. **${b.label}**: ${b.content}\n`;
-    });
-    mdText += `\n### Core Takeaway\n${d.takeaway}\n`;
-  } else if (activeDeck.mode === 'eli5') {
-    mdText += `### Analogy: ${d.analogyTitle}\n${d.analogy}\n\n`;
-    mdText += `### Simple Explanation\n${d.simpleExplanation}\n\n`;
-    mdText += `### Fun Fact\n${d.funFact}\n`;
-  } else if (activeDeck.mode === 'notes') {
-    d.sections.forEach(sec => {
-      mdText += `### ${sec.header}\n\n`;
-      sec.subsections.forEach(sub => {
-        mdText += `#### ${sub.subHeader}\n`;
-        sub.bullets.forEach(b => {
-          mdText += `* ${b}\n`;
-        });
-        mdText += `\n`;
-      });
-    });
-  } else if (activeDeck.mode === 'flashcards') {
-    d.cards.forEach((c, idx) => {
-      mdText += `Card ${idx + 1}\n`;
-      mdText += `Question: ${c.question}\n`;
-      mdText += `Answer: ${c.answer}\n`;
-      mdText += `----------------------------------------\n\n`;
-    });
-  }
-  
-  const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  
-  const downloadLink = document.createElement('a');
-  const sanitizedTitle = activeDeck.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  downloadLink.download = `OpenStudyDeck-${sanitizedTitle}-${activeDeck.mode}.md`;
-  downloadLink.href = url;
-  
-  document.body.appendChild(downloadLink);
-  downloadLink.click();
-  document.body.removeChild(downloadLink);
-  URL.revokeObjectURL(url);
-
-  showToast('Text Document exported successfully!', 'success');
-  trackAnalyticsEvent('deck_exported', { export_type: 'markdown', study_mode: activeDeck.mode });
-}
-
-// --- Modal Handlers ---
-function initModalHandlers() {
-  const apiModal = document.getElementById('api-modal');
-  const supportModal = document.getElementById('support-modal');
-  const fullscreenModal = document.getElementById('fullscreen-modal');
-  const closeFullscreenModal = document.getElementById('close-fullscreen-modal');
-  
-  // Open Triggers
-  document.getElementById('api-modal-trigger').addEventListener('click', () => {
-    apiModal.style.display = 'flex';
-    syncApiKeyUI();
-    const modalInput = document.getElementById('api-key-input-modal');
-    if (modalInput) modalInput.focus();
-  });
-  
-  document.getElementById('support-modal-trigger').addEventListener('click', () => {
-    supportModal.style.display = 'flex';
-  });
-  
-  // settings donation trigger
-  const settingsDonateBtn = document.getElementById('settings-donate-btn');
-  if (settingsDonateBtn) {
-    settingsDonateBtn.addEventListener('click', () => {
-      supportModal.style.display = 'flex';
-    });
-  }
-  
-  // Close buttons
-  document.getElementById('close-api-modal').addEventListener('click', () => {
-    apiModal.style.display = 'none';
-  });
-  
-  document.getElementById('close-support-modal').addEventListener('click', () => {
-    supportModal.style.display = 'none';
-  });
-  
-  if (closeFullscreenModal) {
-    closeFullscreenModal.addEventListener('click', () => {
-      fullscreenModal.style.display = 'none';
-    });
-  }
-  
-  // Click overlay to close
-  [apiModal, supportModal, fullscreenModal].forEach(modal => {
-    if (modal) {
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-          modal.style.display = 'none';
-        }
-      });
+  let done = false;
+  const commit = (save) => {
+    if (done) return;
+    done = true;
+    if (save && input.value.trim() && input.value.trim() !== deck.title) {
+      State.history = renameDeck(State.history, id, input.value);
+      saveHistory();
+      if (State.activeDeckId === id) loadDeck(id);
+      showToast('Deck renamed.', 'success', 2000);
+    } else {
+      library.render();
+    }
+    $(`.library-card[data-id="${CSS.escape(id)}"] [data-menu-for]`)?.focus();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commit(true);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      commit(false);
     }
   });
-
-  const fullscreenDownloadPng = document.getElementById('fullscreen-download-png');
-  if (fullscreenDownloadPng) {
-    fullscreenDownloadPng.addEventListener('click', handleFullscreenPngExport);
-  }
-  
-  const fullscreenDownloadText = document.getElementById('fullscreen-download-text');
-  if (fullscreenDownloadText) {
-    fullscreenDownloadText.addEventListener('click', handleTextDownload);
-  }
+  input.addEventListener('blur', () => commit(true));
 }
 
-// --- Dark Mode / Light Mode Theme Toggle Handler ---
-function initThemeToggle() {
-  const themeToggleBtn = document.getElementById('theme-toggle-btn');
-  if (!themeToggleBtn) return;
-  
-  const sunIcon = themeToggleBtn.querySelector('.sun-icon');
-  const moonIcon = themeToggleBtn.querySelector('.moon-icon');
-  
-  // Load saved preference or default to system dark preference
-  let savedThemeMode = localStorage.getItem('openstudydeck_theme_mode');
-  
-  if (!savedThemeMode) {
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    savedThemeMode = prefersDark ? 'dark' : 'light';
-  }
-  
-  // Page class and icons for a given mode.
-  const applyThemeMode = (isDark) => {
-    document.body.classList.toggle('dark-mode', isDark);
-    sunIcon.style.display = isDark ? 'block' : 'none';
-    moonIcon.style.display = isDark ? 'none' : 'block';
-  };
-
-  // Initial load: applied instantly, no reveal.
-  applyThemeMode(savedThemeMode === 'dark');
-  
-  themeToggleBtn.addEventListener('click', () => {
-    toggleThemeWithReveal({
-      trigger: themeToggleBtn,
-      apply: (isDark) => {
-        applyThemeMode(isDark);
-        localStorage.setItem('openstudydeck_theme_mode', isDark ? 'dark' : 'light');
-      },
-      onChange: (isDark) => {
-        showToast(isDark ? 'Dark mode enabled' : 'Light mode enabled', 'success', 1500);
+function deleteDeck(id) {
+  const index = State.history.findIndex((d) => d.id === id);
+  if (index === -1) return;
+  const [removed] = State.history.splice(index, 1);
+  saveHistory();
+  if (State.activeDeckId === id) setEmptyState();
+  showToast(`Deleted “${removed.title}”.`, 'info', 6000, {
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        State.history.splice(Math.min(index, State.history.length), 0, removed);
+        saveHistory();
+        showToast('Deck restored.', 'success', 2000);
       }
-    });
+    }
+  });
+  // Review progress is dropped only once the undo window has passed.
+  setTimeout(() => {
+    if (!State.history.some((d) => d.id === id)) forgetReviewProgress(id);
+  }, 7000);
+}
+
+function clearAllDecks() {
+  if (!State.history.length) return;
+  const backup = State.history;
+  State.history = [];
+  saveHistory();
+  setEmptyState();
+  showToast(`Cleared ${backup.length} ${backup.length === 1 ? 'deck' : 'decks'}.`, 'info', 8000, {
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        State.history = backup;
+        saveHistory();
+        showToast('Library restored.', 'success', 2000);
+      }
+    }
   });
 }
 
-// --- Utilities ---
-function escapeHtml(unsafe) {
-  if (!unsafe) return '';
-  return unsafe
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+function exportLibrary() {
+  if (!State.history.length) {
+    showToast('Your library is empty — nothing to back up yet.', 'info');
+    return;
+  }
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadText(JSON.stringify(buildLibraryExport(State.history), null, 2), `OpenStudyDeck-library-${stamp}.json`, 'application/json');
+  showToast(`Backed up ${State.history.length} ${State.history.length === 1 ? 'deck' : 'decks'}.`, 'success');
 }
+
+async function importLibrary(file) {
+  if (file.size > 20 * 1024 * 1024) {
+    showToast('That file is too large to be a library backup.', 'error');
+    return;
+  }
+  try {
+    const { decks, skipped } = parseLibraryImport(await file.text());
+    const { decks: merged, added } = mergeLibraries(State.history, decks);
+    State.history = merged;
+    saveHistory();
+    const extra = skipped ? ` ${skipped} damaged ${skipped === 1 ? 'entry was' : 'entries were'} skipped.` : '';
+    showToast(added ? `Imported ${added} ${added === 1 ? 'deck' : 'decks'}.${extra}` : `No new decks to import.${extra}`, added ? 'success' : 'info', 5000);
+  } catch (err) {
+    showToast(err.message || 'That file couldn’t be imported.', 'error');
+  }
+}
+
+/* --------------------------------------------------------------------------
+   FAQ search
+   -------------------------------------------------------------------------- */
+function initFaq() {
+  const search = $id('faq-search');
+  const items = $$('#faq-list details');
+  const empty = $id('faq-empty');
+  const chips = $$('[data-faq-filter]');
+  if (!search || !items.length) return;
+  let topic = 'all';
+
+  const apply = () => {
+    const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    items.forEach((item) => {
+      const text = item.textContent.toLowerCase();
+      const topicOk = topic === 'all' || (item.dataset.faqTopic || '').split(' ').includes(topic);
+      const match = topicOk && terms.every((t) => text.includes(t));
+      item.hidden = !match;
+      if (match) shown += 1;
+      if (terms.length && match && shown <= 2) item.open = true;
+    });
+    empty.hidden = shown > 0;
+  };
+
+  search.addEventListener('input', apply);
+  chips.forEach((chip) => chip.addEventListener('click', () => {
+    topic = chip.dataset.faqFilter;
+    chips.forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
+    apply();
+  }));
+}
+
+/* --------------------------------------------------------------------------
+   Support nudge, PWA, command palette
+   -------------------------------------------------------------------------- */
+function maybeNudgeSupport() {
+  const store = safeStorage();
+  if (!store) return;
+  const count = (Number(store.getItem(STORAGE.generations)) || 0) + 1;
+  store.setItem(STORAGE.generations, String(count));
+  if (count >= 3 && !store.getItem(STORAGE.supportNudged)) {
+    store.setItem(STORAGE.supportNudged, '1');
+    setTimeout(() => {
+      showToast('Enjoying Open Study Deck? It’s free and ad-free — a small tip keeps the guest service running.', 'info', 10000, {
+        action: { label: 'Support', onClick: () => openDialog('support-modal') }
+      });
+    }, 2500);
+  }
+}
+
+let deferredInstall = null;
+function initPwa() {
+  if (import.meta.env && import.meta.env.PROD && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => { /* offline support is optional */ });
+    });
+  }
+  const btn = $id('install-app-btn');
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstall = e;
+    if (btn) btn.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstall = null;
+    if (btn) btn.hidden = true;
+    showToast('Open Study Deck installed.', 'success');
+  });
+  btn?.addEventListener('click', installApp);
+}
+
+async function installApp() {
+  if (!deferredInstall) {
+    showToast('Use your browser menu’s “Install” or “Add to Home Screen” option.', 'info', 6000);
+    return;
+  }
+  deferredInstall.prompt();
+  await deferredInstall.userChoice.catch(() => null);
+  deferredInstall = null;
+  $id('install-app-btn').hidden = true;
+}
+
+function commands() {
+  const deck = activeDeck();
+  const go = (id) => () => scrollToSection(id);
+  const mode = (m) => () => {
+    setStudyMode(m);
+    scrollToSection('studio');
+    showToast(`Study mode: ${getModeLabel(m)}`, 'info', 1800);
+  };
+  return [
+    { group: 'Actions', label: 'Generate deck', icon: 'sparkles', hint: isMac ? '⌘↵' : 'Ctrl+↵', keywords: 'create make run', run: () => { scrollToSection('studio'); handleGenerateDeck(); } },
+    { group: 'Actions', label: 'Upload an image', icon: 'upload', keywords: 'photo picture file', run: () => { switchInputTab('image'); scrollToSection('studio'); $id('file-input').click(); } },
+    { group: 'Actions', label: 'Paste text notes', icon: 'text', keywords: 'type write', run: () => { switchInputTab('text'); scrollToSection('studio'); setTimeout(() => $id('text-input-field').focus(), 400); } },
+    { group: 'Actions', label: 'Study flashcards', icon: 'play', keywords: 'review quiz learn', when: () => deck && deck.mode === 'flashcards', run: () => startReview() },
+    { group: 'Actions', label: 'View full deck', icon: 'maximize', when: () => !!deck, run: openFullscreenView },
+    { group: 'Export', label: 'Download PNG', icon: 'image', when: () => !!deck, run: () => runExport('png') },
+    { group: 'Export', label: 'Download Markdown', icon: 'text', when: () => !!deck, run: () => runExport('markdown') },
+    { group: 'Export', label: 'Download Anki CSV', icon: 'cards', when: () => deck && deck.mode === 'flashcards', run: () => runExport('anki') },
+    { group: 'Study mode', label: 'Summary', icon: 'summary', keywords: 'mode', run: mode('summary') },
+    { group: 'Study mode', label: 'ELI5 — explain simply', icon: 'bulb', keywords: 'mode simple', run: mode('eli5') },
+    { group: 'Study mode', label: 'Detailed outline', icon: 'outline', keywords: 'mode notes', run: mode('notes') },
+    { group: 'Study mode', label: 'Flashcards', icon: 'cards', keywords: 'mode qa', run: mode('flashcards') },
+    { group: 'Go to', label: 'Studio', icon: 'studio', run: go('studio') },
+    { group: 'Go to', label: 'Library', icon: 'library', keywords: 'history decks saved', run: go('library') },
+    { group: 'Go to', label: 'Settings', icon: 'settings', run: go('settings') },
+    { group: 'Go to', label: 'FAQ', icon: 'help', keywords: 'help questions', run: go('faq') },
+    { group: 'Preferences', label: 'Toggle dark mode', icon: 'moon', keywords: 'theme light', run: toggleTheme },
+    { group: 'Preferences', label: 'Manage API key', icon: 'key', keywords: 'gemini byok', run: openApiKeyDialog },
+    { group: 'Preferences', label: State.accessMode === 'guest' ? 'Use my own API key' : 'Use guest access', icon: 'shield', keywords: 'access mode', run: () => setAccessMode(State.accessMode === 'guest' ? 'byok' : 'guest') },
+    ...CARD_THEMES.map((t) => ({ group: 'Card theme', label: `Card theme: ${t.replace('-', ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`, icon: 'palette', run: () => applyCardTheme(t, { track: true }) })),
+    { group: 'Data', label: 'Back up library', icon: 'download', keywords: 'export json', run: exportLibrary },
+    { group: 'Data', label: 'Restore library from file', icon: 'upload', keywords: 'import json', run: () => $id('library-import-input').click() },
+    { group: 'Data', label: 'Install app', icon: 'install', keywords: 'pwa offline', run: installApp },
+    { group: 'More', label: 'Support the project', icon: 'heart', keywords: 'donate coffee', run: () => openDialog('support-modal') },
+    { group: 'More', label: 'About Open Study Deck', icon: 'info', run: () => { location.href = '/about'; } }
+  ];
+}
+
+/* --------------------------------------------------------------------------
+   Wiring
+   -------------------------------------------------------------------------- */
+function initCanvasControls() {
+  $$('.theme-option').forEach((btn) => btn.addEventListener('click', () => applyCardTheme(btn.dataset.theme, { track: true })));
+  $$('[data-export]').forEach((btn) => btn.addEventListener('click', () => runExport(btn.dataset.export)));
+  if (!canCopyImage()) $('[data-export="copy-image"]')?.setAttribute('hidden', '');
+  if (!canShare()) {
+    $('[data-export="share"]')?.setAttribute('hidden', '');
+    $('#export-menu .menu-sep')?.setAttribute('hidden', '');
+  }
+  $id('expand-fullscreen-btn').addEventListener('click', openFullscreenView);
+  $id('btn-card-expand-click').addEventListener('click', openFullscreenView);
+  $id('review-btn').addEventListener('click', () => startReview());
+  $id('fullscreen-review').addEventListener('click', () => {
+    closeDialog('fullscreen-modal');
+    startReview();
+  });
+  $id('fullscreen-download-png').addEventListener('click', () => runExport('png', $id('fullscreen-card-canvas')));
+  $id('fullscreen-download-text').addEventListener('click', () => runExport('markdown'));
+  bindFlashcardFlips($id('card-content-wrapper'));
+}
+
+function initShortcuts() {
+  $id('generate-btn').addEventListener('click', handleGenerateDeck);
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      handleGenerateDeck();
+    }
+  });
+}
+
+function init() {
+  initTheme();
+  initDialogs();
+  initMenus();
+  initNav();
+  initApiKey();
+  loadHistory();
+
+  library = createLibraryView({
+    getDecks: () => State.history,
+    getActiveId: () => State.activeDeckId,
+    onOpen: openDeckFromLibrary,
+    onStudy: startReview,
+    onRename: renameInline,
+    onDuplicate: (id) => {
+      const { decks, copy } = duplicateDeck(State.history, id);
+      if (!copy) return;
+      State.history = decks;
+      saveHistory();
+      showToast('Deck duplicated.', 'success', 2000);
+    },
+    onDelete: deleteDeck,
+    onClearAll: clearAllDecks,
+    onExport: exportLibrary,
+    onImport: importLibrary
+  });
+  review = createReview();
+
+  initStudio();
+  onAccessModeChange(() => {
+    updateCharCounter();
+    updateOptionsSummary();
+  });
+  initAccessMode();
+
+  applyCardTheme(safeStorage()?.getItem(STORAGE.cardTheme) || 'aura-mesh');
+  initCanvasControls();
+  initShortcuts();
+  initFaq();
+  initCommandPalette(commands);
+  initPwa();
+
+  initializeAnalyticsConsent();
+  initRazorpayDonationFlow({ notify: showToast });
+
+  library.render();
+  setEmptyState();
+  // Open the most recent deck so returning visitors see their work.
+  if (State.history.length) loadDeck(State.history[0].id);
+
+  $$('[data-current-year]').forEach((el) => { el.textContent = String(new Date().getFullYear()); });
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();

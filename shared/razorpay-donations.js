@@ -355,7 +355,14 @@ export function initRazorpayDonationFlow(options = {}) {
     customAmountGroup.style.display = 'none';
     const defaultTier = document.getElementById('opt-coffee');
     if (defaultTier) defaultTier.checked = true;
-    if (supportModal) supportModal.style.display = 'none';
+    if (supportModal) {
+      // The home page uses a native <dialog>; other pages embed the form inline.
+      if (typeof supportModal.close === 'function') {
+        if (supportModal.open) supportModal.close();
+      } else {
+        supportModal.style.display = 'none';
+      }
+    }
   }
 
   allRadios.forEach(radio => {

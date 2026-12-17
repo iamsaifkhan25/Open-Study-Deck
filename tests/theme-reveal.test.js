@@ -177,8 +177,8 @@ describe('reveal geometry', () => {
   });
 });
 
-describe('reveal CSS (style.css)', () => {
-  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+describe('reveal CSS (styles/widgets.css)', () => {
+  const css = readFileSync(new URL('../styles/widgets.css', import.meta.url), 'utf8');
 
   test('400ms ease-out growing circle on ::view-transition-new(root), scoped to the reveal', () => {
     assert.match(css, /html\.theme-reveal-active::view-transition-new\(root\)\s*\{\s*animation:\s*theme-reveal 400ms ease-out both;\s*\}/);
