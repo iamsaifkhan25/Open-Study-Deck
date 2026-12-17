@@ -40,3 +40,19 @@ test('advanceQueue requeues missed cards', () => {
   assert.deepEqual(advanceQueue([1, 2, 3], true), [2, 3]);
   assert.deepEqual(advanceQueue([], true), []);
 });
+
+import { deckSizeBand, percentBand } from '../shared/review-scheduler.js';
+
+test('deck size bands', () => {
+  assert.deepEqual([0, 1, 5, 6, 10, 11, 20, 21, 500].map(deckSizeBand),
+    ['1-5', '1-5', '1-5', '6-10', '6-10', '11-20', '11-20', '21-plus', '21-plus']);
+});
+
+test('percent bands round and never divide by zero', () => {
+  assert.equal(percentBand(0, 0), '0-25');
+  assert.equal(percentBand(1, 4), '0-25');
+  assert.equal(percentBand(2, 4), '26-50');
+  assert.equal(percentBand(3, 4), '51-75');
+  assert.equal(percentBand(4, 4), '76-100');
+  assert.equal(percentBand(9, 4), '76-100');
+});

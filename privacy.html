@@ -67,22 +67,22 @@
         </header>
 
         <div class="workspace-card flex-col">
-          <h3 class="settings-card-title">1. Introduction</h3>
+          <h2 class="settings-card-title">1. Introduction</h2>
           <p class="settings-card-text">Welcome to Open Study Deck ("we", "our", "us"). This Privacy Policy explains what happens to your information when you use our study studio. Open Study Deck uses a browser-first architecture: we do not operate an account database or a cloud database for your decks. That said, the app does rely on a handful of third-party services (Google Gemini, Cloudflare, FormSubmit and Razorpay) to function, and this page explains exactly what each of them sees.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">2. No Account Database</h3>
+          <h2 class="settings-card-title">2. No Account Database</h2>
           <p class="settings-card-text">Open Study Deck has no user-account system and no cloud database of your decks. There is no signup, login, or profile. We do not collect an email address, name, or other identifying information just to let you use the study tools.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">3. Two Ways to Generate a Deck</h3>
+          <h2 class="settings-card-title">3. Two Ways to Generate a Deck</h2>
           <p class="settings-card-text">Open Study Deck offers two access modes, and they handle your content differently. Your library and interface state remain browser-first either way &mdash; AI generation itself always requires sending content to Google Gemini, either directly in BYOK mode or through the protected Open Study Deck guest gateway. Neither mode should be described as fully local.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">4. Guest Access (no API key)</h3>
+          <h2 class="settings-card-title">4. Guest Access (no API key)</h2>
           <ul class="settings-card-text">
             <li>The text or image you submit is sent from your browser to an Open Study Deck Cloudflare Function.</li>
             <li>That Function forwards your content to Google Gemini using a shared, server-side credential and returns the generated deck to your browser.</li>
@@ -95,7 +95,7 @@
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">5. Bring Your Own Key (BYOK)</h3>
+          <h2 class="settings-card-title">5. Bring Your Own Key (BYOK)</h2>
           <ul class="settings-card-text">
             <li>By default, your Gemini API key is kept in your browser's <code>sessionStorage</code> for the current tab, and clears when that tab or browser session ends.</li>
             <li>If you check "Remember this key on this device," the key is instead saved in your browser's <code>localStorage</code> so it persists across visits on that browser. Only enable this on a device you trust.</li>
@@ -106,25 +106,25 @@
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">6. Local Browser Storage &amp; Data Retention</h3>
+          <h2 class="settings-card-title">6. Local Browser Storage &amp; Data Retention</h2>
           <p class="settings-card-text">Your generated study decks, flashcard review progress, theme/model/access-mode preferences, and (in BYOK mode, depending on your "Remember this key" choice) your API key are stored locally in your browser using <code>localStorage</code> and/or <code>sessionStorage</code>. This data can be erased by you at any time &mdash; via "Remove key" in the API key dialog or "Clear all" in your Library &mdash; and can also be erased by ordinary browser behavior you don't control from our side: clearing site data, browser cleanup tools, private/incognito sessions ending, or switching to a different device or browser.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">7. Cookies &amp; Analytics</h3>
+          <h2 class="settings-card-title">7. Cookies &amp; Analytics</h2>
           <p class="settings-card-text">Open Study Deck can use Google Analytics (measurement ID G-LTBKKM734X) to understand aggregate product usage, such as which study modes are used and whether generation succeeds. No consent banner appears automatically; the "Analytics Preferences" link in the site footer opens the controls at any time and shows whether Analytics is currently on.</p>
           <ul class="settings-card-text">
             <li>By default, Analytics is off: it is not loaded, and no Analytics cookies or requests occur, unless you click "Allow Analytics" in Analytics Preferences.</li>
             <li>The site operator can configure a deployment to load Analytics when a page opens, before you make a choice. Where that is enabled, Analytics Preferences says Analytics is on, and you can turn it off there at any time.</li>
             <li>A saved "Decline" always takes precedence: Analytics is not loaded and no Analytics events are sent, whatever the deployment's configuration.</li>
             <li>When enabled, Analytics is limited to ordinary page-view and product-event measurement. We do not enable advertising features, Google Signals, or personalized-advertising signals, and we do not create a user ID. The page address is reported without its query string or fragment.</li>
-            <li>Study content, generated answers, API keys, filenames, deck titles, subject context, pasted text, image data, email addresses, donation messages, and raw error messages are never intentionally sent as analytics data. Custom events come from a fixed list and carry only controlled values like a study mode name or a generic failure category.</li>
+            <li>Study content, generated answers, API keys, filenames, deck titles, subject context, pasted text, image data, email addresses, donation messages, and raw error messages are never intentionally sent as analytics data. Custom events come from a fixed list and carry only controlled values like a study mode name, a generic failure category, or a coarse band such as “6–10 cards” for flashcard reviews.</li>
             <li>You can change your decision at any time via the "Analytics Preferences" link in the site footer. Declining after Analytics has loaded stops future events and attempts to remove first-party Google Analytics cookies from your browser.</li>
           </ul>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">8. Information You Voluntarily Provide</h3>
+          <h2 class="settings-card-title">8. Information You Voluntarily Provide</h2>
           <p class="settings-card-text">Some parts of the site collect information only because you choose to submit it:</p>
           <ul class="settings-card-text">
             <li><strong>Contact form:</strong> the name, email address, and message you enter are sent via FormSubmit to the developer's inbox.</li>
@@ -133,7 +133,7 @@
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">9. Third-Party Services</h3>
+          <h2 class="settings-card-title">9. Third-Party Services</h2>
           <p class="settings-card-text">The application currently relies on the following third-party services. Each can receive ordinary technical request information (such as your IP address, browser/user-agent string, and the resource requested) as a normal part of serving their content, in addition to anything described above:</p>
           <ul class="settings-card-text">
             <li><strong>Google Gemini API:</strong> processes the text/images and, in BYOK mode, your API key, to generate study decks. Governed by Google's terms and privacy policy.</li>
@@ -146,12 +146,12 @@
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">10. AI-Generated Content</h3>
+          <h2 class="settings-card-title">10. AI-Generated Content</h2>
           <p class="settings-card-text">Study decks are generated by an AI model and can be inaccurate, incomplete, or outdated. Always verify important facts before relying on generated content for exams or academic submissions.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">11. Contact Us</h3>
+          <h2 class="settings-card-title">11. Contact Us</h2>
           <p class="settings-card-text">If you have any questions regarding this Privacy Policy, you can reach out via our contact portal or by emailing the developer directly at <strong>harukiwaves@zohomail.in</strong>.</p>
         </div>
 

@@ -3,7 +3,8 @@
    in localStorage using the Leitner scheduler in shared/review-scheduler.js. */
 import { deckFlashcards } from '../shared/deck-export.js';
 import {
-  emptyProgress, buildSessionQueue, gradeCard, advanceQueue, masteredCount
+  emptyProgress, buildSessionQueue, gradeCard, advanceQueue, masteredCount,
+  deckSizeBand, percentBand
 } from '../shared/review-scheduler.js';
 import { readJson, writeJson, prefersReducedMotion } from './dom.js';
 import { openDialog } from './dialogs.js';
@@ -101,27 +102,45 @@ export function createReview({ onTrack = () => {} } = {}) {
       el.card.classList.add(correct ? 'swipe-right' : 'swipe-left');
       setTimeout(render, 180);
     }
-    if (!session.queue.length) onTrack('review_completed', { card_count: session.total });
+    if (!session.queue.length) {
+      session.completed = true;
+      onTrack('review_completed', {
+        deck_size: deckSizeBand(session.cards.length),
+        score_band: percentBand(session.correctFirstTry, session.seen.size)
+      });
+    }
   }
 
-  function start(deck, { all = false } = {}) {
+  function start(deck, { all = false, scope = all ? 'all' : 'due' } = {}) {
     const cards = deckFlashcards(deck);
     if (!cards.length) return false;
     const progress = loadAll()[deck.id] || emptyProgress();
     const queue = buildSessionQueue(cards.length, progress, { all });
-    session = { deck, cards, progress, queue, total: queue.length, seen: new Set(), correctFirstTry: 0 };
+    trackAbandon();
+    session = { deck, cards, progress, queue, total: queue.length, seen: new Set(), correctFirstTry: 0, completed: false };
     el.subtitle.textContent = `${deck.title} · ${queue.length === cards.length ? `${cards.length} cards` : `${queue.length} of ${cards.length} cards due`}`;
     render();
     if (!dialog.open) openDialog(dialog);
     el.card.focus();
-    onTrack('review_started', { card_count: queue.length });
+    onTrack('review_started', { review_scope: scope, deck_size: deckSizeBand(cards.length) });
     return true;
   }
 
   el.card.addEventListener('click', flip);
   el.again.addEventListener('click', () => grade(false));
   el.good.addEventListener('click', () => grade(true));
-  el.restart.addEventListener('click', () => session && start(session.deck, { all: true }));
+  el.restart.addEventListener('click', () => session && start(session.deck, { all: true, scope: 'restart' }));
+
+  // Closing the dialog mid-session counts as abandoning it (once).
+  function trackAbandon() {
+    if (!session || session.completed || session.abandoned) return;
+    session.abandoned = true;
+    onTrack('review_abandoned', {
+      deck_size: deckSizeBand(session.cards.length),
+      progress_band: percentBand(session.total - session.queue.length, session.total)
+    });
+  }
+  dialog.addEventListener('close', trackAbandon);
 
   dialog.addEventListener('keydown', (e) => {
     if (!session || !session.queue.length) return;

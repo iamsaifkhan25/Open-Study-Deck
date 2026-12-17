@@ -60,3 +60,27 @@ export function masteredCount(progress, cardCount) {
   }
   return n;
 }
+
+/* --- Analytics buckets -------------------------------------------------
+   Review analytics only ever carry coarse bands, never card text, deck
+   titles or exact counts. */
+
+/** Deck size band: '1-5', '6-10', '11-20' or '21-plus'. */
+export function deckSizeBand(count) {
+  const n = Math.max(0, Number(count) || 0);
+  if (n <= 5) return '1-5';
+  if (n <= 10) return '6-10';
+  if (n <= 20) return '11-20';
+  return '21-plus';
+}
+
+/** Percentage band for part/whole: '0-25', '26-50', '51-75' or '76-100'. */
+export function percentBand(part, whole) {
+  const total = Number(whole) || 0;
+  if (total <= 0) return '0-25';
+  const pct = Math.round((Math.max(0, Number(part) || 0) / total) * 100);
+  if (pct <= 25) return '0-25';
+  if (pct <= 50) return '26-50';
+  if (pct <= 75) return '51-75';
+  return '76-100';
+}

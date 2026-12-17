@@ -57,7 +57,10 @@ const ALLOWED_EVENT_NAMES = new Set([
   'generation_succeeded',
   'generation_failed',
   'guest_quota_exhausted',
-  'deck_exported'
+  'deck_exported',
+  'review_started',
+  'review_completed',
+  'review_abandoned'
 ]);
 const ALLOWED_PARAM_KEYS = new Set([
   'study_mode',
@@ -65,7 +68,12 @@ const ALLOWED_PARAM_KEYS = new Set([
   'input_type',
   'access_mode',
   'failure_category',
-  'export_type'
+  'export_type',
+  'delivery',
+  'review_scope',
+  'deck_size',
+  'score_band',
+  'progress_band'
 ]);
 const SAFE_PARAM_VALUE = /^[a-z0-9_-]{1,40}$/;
 
