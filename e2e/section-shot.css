@@ -1,0 +1,9 @@
+/* Applied only while a single section is captured. Fixed and sticky chrome
+   would otherwise be stitched into the middle of tall element screenshots. */
+.site-header,
+.tabbar,
+.skip-link,
+.toast-container,
+.back-to-top-btn {
+  visibility: hidden !important;
+}
