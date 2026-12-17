@@ -66,9 +66,10 @@ async function main() {
   let server = null;
   if (!process.env.LH_URL) {
     if (!args.has('--no-build')) await run('npm', ['run', 'build']);
-    server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
-      stdio: 'ignore',
-      shell: process.platform === 'win32'
+    // Run Vite's CLI with this Node directly (not through npx), so killing
+    // `server` stops the preview server itself.
+    server = spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
+      stdio: 'ignore'
     });
     await waitFor(`${BASE}/`);
   }
