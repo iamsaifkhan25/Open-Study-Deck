@@ -216,3 +216,103 @@ describe('extractSdkResponseText', () => {
     assert.equal(ai.calls.length, 1);
   });
 });
+
+describe('generateByokDeck — streaming', () => {
+  // Each queued entry is an array of chunks for one generateContentStream call,
+  // or an Error thrown when the stream starts, or { chunks, failAfter } to
+  // throw part-way through.
+  function createStreamingAi(queue) {
+    const calls = [];
+    return {
+      calls,
+      models: {
+        async generateContent() {
+          throw new Error('non-streaming call should not be used when onDelta is given');
+        },
+        async generateContentStream(params) {
+          calls.push(params);
+          const next = queue.shift();
+          if (!next) throw new Error('test setup error: no queued stream');
+          if (next instanceof Error) throw next;
+          const { chunks, failAfter } = Array.isArray(next) ? { chunks: next } : next;
+          return (async function* () {
+            for (let i = 0; i < chunks.length; i += 1) {
+              if (failAfter === i) throw failAfter.error || providerError(503, { error: { status: 'UNAVAILABLE' } });
+              yield chunks[i];
+            }
+            if (failAfter === chunks.length) throw providerError(503, { error: { status: 'UNAVAILABLE' } });
+          })();
+        }
+      }
+    };
+  }
+
+  const chunk = (text, finishReason, thought = false) => ({
+    candidates: [{ ...(finishReason ? { finishReason } : {}), content: { parts: [{ text, ...(thought ? { thought: true } : {}) }] } }]
+  });
+
+  function chunksOf(text, size = 9, finishReason = 'STOP') {
+    const out = [];
+    for (let i = 0; i < text.length; i += size) out.push(chunk(text.slice(i, i + size)));
+    out[out.length - 1].candidates[0].finishReason = finishReason;
+    return out;
+  }
+
+  test('reports each text piece and returns the validated deck', async () => {
+    const json = JSON.stringify(VALID_DECKS.flashcards);
+    const ai = createStreamingAi([[chunk('ignored thinking', null, true), ...chunksOf(json)]]);
+    const deltas = [];
+    const result = await generateByokDeck({ ai, model: BYOK_MODEL_CATALOG[0].id, mode: 'flashcards', ...baseArgs, onDelta: (t) => deltas.push(t) });
+    assert.deepEqual(result.data, VALID_DECKS.flashcards);
+    assert.equal(deltas.join(''), json);
+    assert.ok(deltas.length > 1);
+    assert.equal(ai.calls.length, 1);
+  });
+
+  test('a length cut-off calls onReset and retries once with the compact prompt', async () => {
+    const ai = createStreamingAi([
+      [chunk('{"title":"T","bullets":[{"la', 'MAX_TOKENS')],
+      chunksOf(JSON.stringify(VALID_DECKS.summary))
+    ]);
+    const log = [];
+    const result = await generateByokDeck({
+      ai, model: BYOK_MODEL_CATALOG[0].id, mode: 'summary', ...baseArgs,
+      onDelta: () => log.push('delta'), onReset: () => log.push('reset')
+    });
+    assert.deepEqual(result.data, VALID_DECKS.summary);
+    assert.equal(result.retried, true);
+    assert.equal(ai.calls.length, 2);
+    assert.equal(log[0], 'delta');
+    assert.equal(log.filter((x) => x === 'reset').length, 1);
+    assert.match(String(ai.calls[1].contents[1]), /shorter than usual/);
+  });
+
+  test('a prompt-level block is a safety block, not retried', async () => {
+    const ai = createStreamingAi([[{ promptFeedback: { blockReason: 'SAFETY' } }]]);
+    await assert.rejects(
+      generateByokDeck({ ai, model: BYOK_MODEL_CATALOG[0].id, mode: 'summary', ...baseArgs, onDelta: () => {} }),
+      (err) => err.responseIssue === RESPONSE_ISSUE.SAFETY_BLOCK
+    );
+    assert.equal(ai.calls.length, 1);
+  });
+
+  test('a provider error mid-stream is rethrown unchanged and maps like any other', async () => {
+    const ai = createStreamingAi([{ chunks: chunksOf(JSON.stringify(VALID_DECKS.summary)), failAfter: 1 }]);
+    let caught;
+    try {
+      await generateByokDeck({ ai, model: BYOK_MODEL_CATALOG[0].id, mode: 'summary', ...baseArgs, onDelta: () => {} });
+    } catch (err) {
+      caught = err;
+    }
+    assert.equal(caught.status, 503);
+    assert.equal(mapByokErrorToFailure(caught).failureCategory, mapByokErrorToFailure(providerError(503, { error: { status: 'UNAVAILABLE' } })).failureCategory);
+  });
+
+  test('falls back to the plain call when the SDK has no streaming method', async () => {
+    const ai = createMockAi([sdkResponse({ text: JSON.stringify(VALID_DECKS.summary) })]);
+    const deltas = [];
+    const result = await generateByokDeck({ ai, model: BYOK_MODEL_CATALOG[0].id, mode: 'summary', ...baseArgs, onDelta: (t) => deltas.push(t) });
+    assert.deepEqual(result.data, VALID_DECKS.summary);
+    assert.equal(deltas.length, 0);
+  });
+});

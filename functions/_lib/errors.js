@@ -33,18 +33,37 @@ const GUEST_ERROR_DEFS = {
   UNKNOWN_ERROR: { status: 500, message: 'Something went wrong. Please try again.' }
 };
 
-export function guestErrorResponse(code, extra = {}) {
+// The status and JSON body for a controlled error code. Unknown codes
+// become UNKNOWN_ERROR. Shared by the JSON response and the stream's
+// "error" event, so both carry the same shape.
+export function guestErrorBody(code, extra = {}) {
   const known = Object.prototype.hasOwnProperty.call(GUEST_ERROR_DEFS, code);
   const def = known ? GUEST_ERROR_DEFS[code] : GUEST_ERROR_DEFS.UNKNOWN_ERROR;
-  const body = {
-    error: {
-      code: known ? code : 'UNKNOWN_ERROR',
-      message: def.message,
-      ...extra
+  return {
+    status: def.status,
+    body: {
+      error: {
+        code: known ? code : 'UNKNOWN_ERROR',
+        message: def.message,
+        ...extra
+      }
     }
   };
+}
+
+export function guestErrorResponse(code, extra = {}) {
+  const { status, body } = guestErrorBody(code, extra);
   return new Response(JSON.stringify(body), {
-    status: def.status,
+    status,
     headers: SAFE_JSON_HEADERS
   });
 }
+
+export const SAFE_SSE_HEADERS = {
+  'Content-Type': 'text/event-stream; charset=utf-8',
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store, no-transform',
+  'Referrer-Policy': 'no-referrer',
+  // Ask reverse proxies not to buffer the stream.
+  'X-Accel-Buffering': 'no'
+};

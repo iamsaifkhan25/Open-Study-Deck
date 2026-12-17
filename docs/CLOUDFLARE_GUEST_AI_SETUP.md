@@ -59,6 +59,14 @@ Every credential below is created and stored by you, outside of git.
    - At most two Gemini calls per guest request, both on this model: the
      second is a shorter "compact" retry used only when the first response
      was cut off by its length limit.
+   - Replies stream. The browser asks for `text/event-stream`; the function
+     calls Gemini's `streamGenerateContent?alt=sse` and forwards the text as
+     `delta` events, then sends `done` (the validated deck and the quota) or
+     `error` (a controlled code). A `reset` event marks the compact retry.
+     Input, Turnstile and quota checks still happen first and still answer
+     with plain JSON errors. Requests without that Accept header get the
+     original single JSON reply. Cloudflare Pages Functions stream responses
+     without extra configuration.
    - The server sets Google's documented thinking level for the model
      (`gemini-3.5-flash-lite` → `MINIMAL`, `gemini-3.8-flash` → `LOW`,
      `gemini-4-hydrogen` → `LOW`; any other model ID gets no explicit

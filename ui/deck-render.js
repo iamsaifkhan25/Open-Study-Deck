@@ -20,13 +20,15 @@ function renderSummary(d) {
 }
 
 function renderEli5(d) {
-  return `
+  // Each part is optional so a deck that is still streaming draws cleanly.
+  const analogy = d.analogyTitle || d.analogy ? `
     <div class="eli5-analogy-box">
-      <div class="analogy-header">${icon('bulb')}<span>Analogy: ${escapeHtml(d.analogyTitle)}</span></div>
+      <div class="analogy-header">${icon('bulb')}<span>Analogy${d.analogyTitle ? `: ${escapeHtml(d.analogyTitle)}` : ''}</span></div>
       <div class="analogy-body">${escapeHtml(d.analogy)}</div>
-    </div>
-    <div class="eli5-explanation">${escapeHtml(d.simpleExplanation)}</div>
-    ${d.funFact ? `<div class="eli5-funfact"><div class="funfact-title">Fun fact</div><div class="funfact-body">${escapeHtml(d.funFact)}</div></div>` : ''}`;
+    </div>` : '';
+  const explanation = d.simpleExplanation ? `<div class="eli5-explanation">${escapeHtml(d.simpleExplanation)}</div>` : '';
+  const funFact = d.funFact ? `<div class="eli5-funfact"><div class="funfact-title">Fun fact</div><div class="funfact-body">${escapeHtml(d.funFact)}</div></div>` : '';
+  return analogy + explanation + funFact;
 }
 
 function renderNotes(d) {

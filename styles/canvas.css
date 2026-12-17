@@ -641,3 +641,27 @@ body.dark-mode .theme-aura-mesh .glow-circle {
 .card-canvas.is-exporting .flip-hint {
   display: none;
 }
+
+/* --- Streaming preview ----------------------------------------------------
+   While the model writes, the card shows what has arrived so far, with a
+   caret after the last block. Cards can't be flipped until it finishes. */
+.study-card.is-streaming .card-body::after {
+  content: '';
+  display: block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-top: var(--space-3);
+  border-radius: 2px;
+  background: var(--c-accent);
+  animation: stream-caret 1s steps(2, start) infinite;
+}
+.study-card.is-streaming .flashcard-item { pointer-events: none; }
+.study-card.is-streaming .card-footer { opacity: 0.5; }
+
+@keyframes stream-caret {
+  to { visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .study-card.is-streaming .card-body::after { animation: none; opacity: 0.6; }
+}

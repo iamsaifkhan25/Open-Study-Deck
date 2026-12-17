@@ -12,6 +12,8 @@ import {
   RESPONSE_ISSUE
 } from './shared/study-config.js';
 import { generateByokDeck } from './shared/byok-generation.js';
+import { parsePartialJson } from './shared/partial-json.js';
+import { readSseStream } from './shared/sse.js';
 import { mapByokErrorToFailure } from './shared/byok-error-mapping.js';
 import { renameDeck, duplicateDeck, buildLibraryExport, parseLibraryImport, mergeLibraries, newDeckId } from './shared/library-utils.js';
 import { initializeAnalyticsConsent, trackAnalyticsEvent } from './analytics-consent.js';
@@ -101,6 +103,15 @@ function setEmptyState() {
   library?.setActive(null);
 }
 
+function setDeckHeader(title, mode) {
+  $id('deck-title-display').textContent = title;
+  const badge = $id('deck-mode-badge');
+  badge.hidden = false;
+  badge.dataset.mode = mode;
+  badge.textContent = { summary: 'Summary', eli5: 'ELI5', notes: 'Outline', flashcards: 'Flashcards' }[mode] || 'Deck';
+  $id('study-card').dataset.mode = mode;
+}
+
 function loadDeck(deckId) {
   const deck = State.history.find((d) => d.id === deckId);
   if (!deck) {
@@ -108,14 +119,9 @@ function loadDeck(deckId) {
     return;
   }
   State.activeDeckId = deckId;
-  $id('deck-title-display').textContent = deck.title;
-  const badge = $id('deck-mode-badge');
-  badge.hidden = false;
-  badge.dataset.mode = deck.mode;
-  badge.textContent = { summary: 'Summary', eli5: 'ELI5', notes: 'Outline', flashcards: 'Flashcards' }[deck.mode] || 'Deck';
+  setDeckHeader(deck.title, deck.mode);
 
   const card = $id('study-card');
-  card.dataset.mode = deck.mode;
   const wrapper = $id('card-content-wrapper');
   try {
     wrapper.innerHTML = renderDeckHtml(deck);
@@ -167,6 +173,68 @@ function setGenerationLoadingState(active) {
   }
 }
 
+/**
+ * Draws the deck while the model is still writing it. Text pieces are
+ * collected and, at most once per frame, parsed with the partial-JSON
+ * reader and rendered with the normal deck renderer. The preview is never
+ * saved: the finished, validated deck replaces it.
+ */
+function createStreamPreview(mode) {
+  const card = $id('study-card');
+  const wrapper = $id('card-content-wrapper');
+  let text = '';
+  let frame = 0;
+  let started = false;
+
+  function paint() {
+    frame = 0;
+    const partial = parsePartialJson(text);
+    if (!partial || typeof partial !== 'object' || Array.isArray(partial)) return;
+    if (!started) {
+      started = true;
+      stepTimers.forEach(clearTimeout);
+      stepTimers = [];
+      card.classList.remove('is-truncated');
+      card.classList.add('is-streaming');
+      setCanvasState('content');
+      card.setAttribute('aria-busy', 'true');
+      $id('generate-btn').querySelector('.btn-generate-label').textContent = 'Writing…';
+    }
+    setDeckHeader(partial.title || 'Writing…', mode);
+    wrapper.innerHTML = renderDeckHtml({
+      mode,
+      title: typeof partial.title === 'string' ? partial.title : '',
+      subtitle: typeof partial.subtitle === 'string' ? partial.subtitle : '',
+      data: partial
+    });
+  }
+
+  return {
+    push(piece) {
+      text += piece;
+      if (!frame) frame = requestAnimationFrame(paint);
+    },
+    /** The server is retrying with a shorter prompt: start over. */
+    reset() {
+      text = '';
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      if (started) {
+        started = false;
+        card.classList.remove('is-streaming');
+        setCanvasState('loading');
+        $id('generate-btn').querySelector('.btn-generate-label').textContent = 'Shortening…';
+      }
+    },
+    stop() {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      card.classList.remove('is-streaming');
+    },
+    get started() { return started; }
+  };
+}
+
 function gatherGenerationInput() {
   if (State.activeTab === 'image') {
     if (!State.uploadedImageBase64) {
@@ -195,7 +263,7 @@ function gatherGenerationInput() {
   };
 }
 
-function finishGeneration(parsedData, input, accessMode) {
+function finishGeneration(parsedData, input, accessMode, delivery = 'batch') {
   const deck = {
     id: newDeckId(),
     title: parsedData.title || 'Untitled study deck',
@@ -213,7 +281,7 @@ function finishGeneration(parsedData, input, accessMode) {
     deck.mode === 'flashcards' ? 'Deck ready — press Study to review your flashcards.' : 'Deck ready and saved to your library.',
     'success'
   );
-  trackAnalyticsEvent('generation_succeeded', { access_mode: accessMode, study_mode: State.selectedMode, input_type: input.inputType });
+  trackAnalyticsEvent('generation_succeeded', { access_mode: accessMode, study_mode: State.selectedMode, input_type: input.inputType, delivery });
   maybeNudgeSupport();
 }
 
@@ -275,6 +343,7 @@ async function handleByokGeneration() {
   setGenerationLoadingState(true);
   const model = syncSelectedModel(State.selectedModel);
 
+  const preview = createStreamPreview(State.selectedMode);
   try {
     // Bundled from npm and loaded only when needed.
     const { GoogleGenAI } = await import('@google/genai');
@@ -285,11 +354,16 @@ async function handleByokGeneration() {
       payloadObject,
       mode: State.selectedMode,
       subjectContext: State.focusSubjectContext,
-      sourceLength
+      sourceLength,
+      onDelta: preview.push,
+      onReset: preview.reset
     });
+    const delivery = preview.started ? 'stream' : 'batch';
+    preview.stop();
     setGenerationLoadingState(false);
-    finishGeneration(result.data, input, 'byok');
+    finishGeneration(result.data, input, 'byok', delivery);
   } catch (err) {
+    preview.stop();
     const mapped = err && err.responseIssue
       ? mapResponseIssueToByokMessage(err.responseIssue, err.completion)
       : mapByokErrorToFailure(err);
@@ -300,6 +374,22 @@ async function handleByokGeneration() {
     setGenerationLoadingState(false);
     restoreAfterFailure();
   }
+}
+
+// Reads the guest SSE reply. Resolves to { data, usage } from "done", or
+// { error } from "error". A stream that ends with neither (the connection
+// dropped) throws, which the caller reports as a network error.
+async function readGuestStream(body, preview) {
+  let result = null;
+  await readSseStream(body, ({ event, data }) => {
+    let parsed;
+    try { parsed = JSON.parse(data); } catch { return; }
+    if (event === 'delta' && parsed && typeof parsed.text === 'string') preview.push(parsed.text);
+    else if (event === 'reset') preview.reset();
+    else if (event === 'done' || event === 'error') result = parsed;
+  });
+  if (!result) throw new Error('guest stream ended early');
+  return result;
 }
 
 // Guest: browser -> Open Study Deck Cloudflare Function -> Google Gemini.
@@ -353,13 +443,18 @@ async function handleGuestGeneration() {
   trackAnalyticsEvent('generation_started', { access_mode: 'guest', study_mode: State.selectedMode, input_type: input.inputType });
   setGenerationLoadingState(true);
 
+  const preview = createStreamPreview(State.selectedMode);
   try {
     const res = await fetch('/api/generate-study-deck', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' },
       body: JSON.stringify(requestBody)
     });
-    const payload = await res.json().catch(() => null);
+    const streamed = res.ok && res.body && (res.headers.get('Content-Type') || '').includes('text/event-stream');
+    const payload = streamed
+      ? await readGuestStream(res.body, preview)
+      : await res.json().catch(() => null);
+    preview.stop();
 
     if (!res.ok || !payload || !payload.data) {
       const code = (payload && payload.error && payload.error.code) || 'UNKNOWN_ERROR';
@@ -386,8 +481,9 @@ async function handleGuestGeneration() {
     setGuestMessage('');
     syncAccessModeUI();
     setGenerationLoadingState(false);
-    finishGeneration(payload.data, input, 'guest');
+    finishGeneration(payload.data, input, 'guest', preview.started ? 'stream' : 'batch');
   } catch (err) {
+    preview.stop();
     showToast('Network error while contacting the guest service. Check your connection and try again.', 'error', 6000);
     trackAnalyticsEvent('generation_failed', { access_mode: 'guest', failure_category: 'network' });
     setGenerationLoadingState(false);
@@ -759,7 +855,7 @@ function init() {
     onExport: exportLibrary,
     onImport: importLibrary
   });
-  review = createReview();
+  review = createReview({ onTrack: trackAnalyticsEvent });
 
   initStudio();
   onAccessModeChange(() => {
