@@ -1367,6 +1367,9 @@ body.is-dragging-file::after {
   font-weight: 550;
   line-height: 1.4;
   text-wrap: pretty;
+  /* Keep the model's line breaks; wrap long unbroken strings. */
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .review-card.swipe-left { translate: -40px 0; opacity: 0; }

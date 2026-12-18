@@ -25,32 +25,88 @@ export function deckFileName(deck, extension) {
 
 const asText = (value) => (value === null || value === undefined ? '' : String(value));
 
+/* --- Markdown helpers -----------------------------------------------------
+   Model text can contain line breaks and characters that mean something in
+   Markdown (`*`, `_`, `<tag>`, a leading `#` or `1.`). Without care these
+   merge lines, start stray headings or list items, or vanish as HTML. */
+
+// Splits text into tidy lines: \r\n normalised, edges trimmed, at most one
+// blank line in a row.
+function textLines(value) {
+  const tidy = asText(value)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return tidy ? tidy.split('\n') : [];
+}
+
+// Escapes inline Markdown syntax so the text renders literally.
+function escapeInline(line) {
+  return line.replace(/([\\`*_[\]<])/g, '\\$1');
+}
+
+// Escapes a block marker at the start of a line (#, >, -, +, 1. or 1)).
+function escapeLineStart(line) {
+  return line
+    .replace(/^([#>+-])/, '\\$1')
+    .replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2');
+}
+
+const mdLine = (line) => escapeLineStart(escapeInline(line));
+
+/** One line of text, for headings and labels: line breaks become spaces. */
+export function mdInline(value) {
+  return escapeInline(textLines(value).filter(Boolean).join(' '));
+}
+
+/**
+ * Multi-line text as Markdown. Lines in a paragraph end with a hard break
+ * (two spaces) so they stay on separate lines when rendered. Every line
+ * after the first starts with `indent`, which keeps it inside a list item
+ * or a blockquote.
+ */
+export function mdBlock(value, { indent = '', firstPrefix = '' } = {}) {
+  const lines = textLines(value).map((line) => (line ? mdLine(line) : ''));
+  return lines.map((line, i) => {
+    const next = lines[i + 1];
+    const hardBreak = line && next ? '  ' : '';
+    if (i === 0) return `${firstPrefix}${line}${hardBreak}`;
+    if (!line) return indent.trimEnd();
+    return `${indent}${line}${hardBreak}`;
+  }).join('\n');
+}
+
 export function deckToMarkdown(deck) {
   if (!deck || !deck.data) return '';
   const d = deck.data;
-  const lines = [`# ${asText(deck.title)}`];
-  if (deck.subtitle) lines.push(`_${asText(deck.subtitle)}_`);
+  const lines = [`# ${mdInline(deck.title)}`];
+  if (deck.subtitle) lines.push('', `*${mdInline(deck.subtitle)}*`);
   lines.push('', `**Study mode:** ${getModeLabel(deck.mode)}  `, '**Generated with:** Open Study Deck', '');
 
   if (deck.mode === 'summary') {
-    (d.bullets || []).forEach((b) => lines.push(`- **${asText(b.label)}:** ${asText(b.content)}`));
-    if (d.takeaway) lines.push('', '## Core takeaway', '', `> ${asText(d.takeaway)}`);
+    (d.bullets || []).forEach((b) => {
+      lines.push(mdBlock(b.content, { firstPrefix: `- **${mdInline(b.label)}:** `, indent: '  ' }));
+    });
+    if (d.takeaway) lines.push('', '## Core takeaway', '', mdBlock(d.takeaway, { firstPrefix: '> ', indent: '> ' }));
   } else if (deck.mode === 'eli5') {
-    lines.push(`## Analogy: ${asText(d.analogyTitle)}`, '', asText(d.analogy), '');
-    lines.push('## Simple explanation', '', asText(d.simpleExplanation), '');
-    lines.push('## Fun fact', '', asText(d.funFact));
+    lines.push(`## Analogy: ${mdInline(d.analogyTitle)}`, '', mdBlock(d.analogy), '');
+    lines.push('## Simple explanation', '', mdBlock(d.simpleExplanation), '');
+    if (d.funFact) lines.push('## Fun fact', '', mdBlock(d.funFact));
   } else if (deck.mode === 'notes') {
     (d.sections || []).forEach((sec) => {
-      lines.push(`## ${asText(sec.header)}`, '');
+      lines.push(`## ${mdInline(sec.header)}`, '');
       (sec.subsections || []).forEach((sub) => {
-        lines.push(`### ${asText(sub.subHeader)}`);
-        (sub.bullets || []).forEach((b) => lines.push(`- ${asText(b)}`));
+        lines.push(`### ${mdInline(sub.subHeader)}`, '');
+        (sub.bullets || []).forEach((b) => lines.push(mdBlock(b, { firstPrefix: '- ', indent: '  ' })));
         lines.push('');
       });
     });
   } else if (deck.mode === 'flashcards') {
     (d.cards || []).forEach((c, i) => {
-      lines.push(`## Card ${i + 1}`, '', `**Q:** ${asText(c.question)}`, '', `**A:** ${asText(c.answer)}`, '');
+      lines.push(`## Card ${i + 1}`, '');
+      lines.push(mdBlock(c.question, { firstPrefix: '**Q:** ' }), '');
+      lines.push(mdBlock(c.answer, { firstPrefix: '**A:** ' }), '');
     });
   }
 
@@ -58,8 +114,10 @@ export function deckToMarkdown(deck) {
 }
 
 function csvField(value) {
-  const text = asText(value).replace(/\r\n?/g, '\n');
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const text = asText(value).replace(/\r\n?/g, '\n').trim();
+  // Quote anything with a separator, quote or line break, and anything
+  // starting with "#": Anki reads a line that starts with # as a comment.
+  return /[",\n]/.test(text) || text.startsWith('#') ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /** Front,Back rows. Anki's importer accepts this with "Fields separated by: Comma". */

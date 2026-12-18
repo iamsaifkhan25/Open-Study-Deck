@@ -73,8 +73,8 @@ export function createReview({ onTrack = () => {} } = {}) {
 
     const card = cards[queue[0]];
     el.card.classList.remove('is-flipped', 'swipe-left', 'swipe-right');
-    el.question.textContent = card.question;
-    el.answer.textContent = card.answer;
+    el.question.textContent = card.question.trim();
+    el.answer.textContent = card.answer.trim();
     el.card.setAttribute('aria-label', `Question: ${card.question}. Press to show the answer.`);
   }
 

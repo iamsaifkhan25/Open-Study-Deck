@@ -615,6 +615,37 @@ body.dark-mode .theme-aura-mesh .glow-circle {
   font-size: 0.625rem;
 }
 
+/* --- Text that the model wrote ---------------------------------------------
+   Keep the model's line breaks (step lists, multi-line answers) instead of
+   running them together, and let long unbroken strings (URLs, chemical
+   names, file names) wrap inside the card instead of overflowing it. */
+.card-main-title,
+.card-subheader,
+.bullet-label,
+.bullet-text,
+.takeaway-text,
+.analogy-header,
+.analogy-body,
+.eli5-explanation,
+.funfact-body,
+.outline-section-header,
+.outline-subsection-header,
+.outline-bullet-item,
+.flashcard-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bullet-text,
+.takeaway-text,
+.analogy-body,
+.eli5-explanation,
+.funfact-body,
+.outline-bullet-item,
+.flashcard-text {
+  white-space: pre-line;
+}
+
 /* Export mode: everything visible, no animation */
 .card-canvas.is-exporting .study-card {
   max-height: none;
@@ -630,14 +661,39 @@ body.dark-mode .theme-aura-mesh .glow-circle {
   animation: none;
 }
 
-/* Image exporters don't support 3D backface hiding: export the question
-   side only, flat. */
+/* Image exporters don't support 3D backface hiding, so a flipped card would
+   come out mirrored or with both faces on top of each other. In an export
+   each flashcard is laid out flat instead: question, then answer below it,
+   inside one bordered card, so the image works as a study sheet. */
+.card-canvas.is-exporting .flashcard-item {
+  min-height: 0;
+}
+
 .card-canvas.is-exporting .flashcard-inner {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
   transform: none;
   transition: none;
 }
 
-.card-canvas.is-exporting .flashcard-back,
+.card-canvas.is-exporting .flashcard-front,
+.card-canvas.is-exporting .flashcard-back {
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: 0;
+  transform: none;
+  backface-visibility: visible;
+  -webkit-backface-visibility: visible;
+}
+
+.card-canvas.is-exporting .flashcard-back {
+  border-top: 1px dashed var(--c-line);
+}
+
 .card-canvas.is-exporting .flip-hint {
   display: none;
 }
