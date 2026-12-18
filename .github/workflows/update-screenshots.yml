@@ -1,0 +1,29 @@
+# Re-records the screenshot baselines on the same runner CI compares
+# against. Run it from the Actions tab after an intended design change,
+# download the "screenshot-baselines" artifact, replace
+# e2e/__screenshots__/ with its contents, review the images and commit.
+name: Update screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: rm -rf e2e/__screenshots__ && npm run test:visual:update
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-baselines
+          path: e2e/__screenshots__/
+          retention-days: 14

@@ -21,6 +21,18 @@
    keys, quota exhaustion, safety blocks, rate limits, and ordinary 4xx
    errors are never retried.
 
+   Streaming: when the request's Accept header includes text/event-stream,
+   every check above still runs first and still answers with a JSON error.
+   Past the quota check the reply is an SSE stream:
+     event: delta  data: {"text": "..."}   — model text as it arrives
+     event: reset  data: {}                — the compact retry is starting;
+                                             drop the text so far
+     event: done   data: {"data": ..., "usage": ...}
+     event: error  data: {"error": {"code", "message"}}
+   The streamed text is a preview only. The deck in "done" is the same
+   validated object the JSON reply carries, and quota is charged only
+   before "done" is sent.
+
    Never logs request/response content or the Gemini credential.
    ========================================================================== */
 
@@ -42,7 +54,8 @@ import {
   extractCandidateText,
   extractCandidateFinishReason
 } from '../../shared/gemini-request.js';
-import { guestErrorResponse, SAFE_JSON_HEADERS } from '../_lib/errors.js';
+import { guestErrorResponse, guestErrorBody, SAFE_JSON_HEADERS, SAFE_SSE_HEADERS } from '../_lib/errors.js';
+import { createSseParser, formatSseEvent } from '../../shared/sse.js';
 import { verifyTurnstileToken } from '../_lib/turnstile.js';
 import { getQuotaKey, readGuestUsage, incrementGuestUsage } from '../_lib/quota.js';
 
@@ -60,6 +73,10 @@ function isAllowedOrigin(request, allowedOriginsEnv) {
   const allowed = allowedOriginsEnv.split(',').map(s => s.trim()).filter(Boolean);
   if (allowed.length === 0) return true;
   return allowed.includes(origin);
+}
+
+function wantsEventStream(request) {
+  return (request.headers.get('Accept') || '').includes('text/event-stream');
 }
 
 function base64ByteLength(base64) {
@@ -187,7 +204,7 @@ export async function onRequestPost(context) {
     const sourceLength = inputType === 'text' ? contentPart.text.length : 0;
     const maxOutputTokens = resolveGuestOutputTokenBudget(mode, env.GEMINI_GUEST_MAX_OUTPUT_TOKENS);
 
-    const geminiResult = await generateGuestDeck({
+    const generation = {
       apiKey: env.GEMINI_API_KEY,
       model: guestModel,
       contentPart,
@@ -195,26 +212,33 @@ export async function onRequestPost(context) {
       safeSubjectContext,
       sourceLength,
       maxOutputTokens
-    });
+    };
 
-    // Safe diagnostic metadata only — never prompt/source/generated content.
-    console.log(`generate-study-deck: model=${guestModel} mode=${mode} ok=${geminiResult.ok} completion=${geminiResult.completion || 'n/a'} retried=${geminiResult.retried}`);
+    // Charges quota after a successful generation and returns the usage
+    // block for the reply. The compact retry never costs a second use.
+    const chargeQuota = async () => {
+      const newCount = await incrementGuestUsage(env.GUEST_USAGE, quotaKey, usage.count);
+      return {
+        remaining: Math.max(0, dailyLimit - newCount),
+        limit: dailyLimit,
+        resetsAt: usage.resetsAt
+      };
+    };
+
+    if (wantsEventStream(request)) {
+      return streamGuestDeck(context, generation, guestModel, mode, chargeQuota);
+    }
+
+    const geminiResult = await generateGuestDeck(generation);
+    logOutcome(guestModel, mode, geminiResult, false);
 
     if (!geminiResult.ok) {
       return guestErrorResponse(geminiResult.code);
     }
 
-    // Only charge quota for a successful generation — the internal compact
-    // retry (if any) never consumes a second daily allowance.
-    const newCount = await incrementGuestUsage(env.GUEST_USAGE, quotaKey, usage.count);
-
     return new Response(JSON.stringify({
       data: geminiResult.data,
-      usage: {
-        remaining: Math.max(0, dailyLimit - newCount),
-        limit: dailyLimit,
-        resetsAt: usage.resetsAt
-      }
+      usage: await chargeQuota()
     }), { status: 200, headers: SAFE_JSON_HEADERS });
 
   } catch (err) {
@@ -222,6 +246,53 @@ export async function onRequestPost(context) {
     console.error('generate-study-deck: unhandled request error');
     return guestErrorResponse('UNKNOWN_ERROR');
   }
+}
+
+// Safe diagnostic metadata only — never prompt/source/generated content.
+function logOutcome(model, mode, result, streamed) {
+  console.log(`generate-study-deck: model=${model} mode=${mode} ok=${result.ok} completion=${result.completion || 'n/a'} retried=${result.retried} streamed=${streamed}`);
+}
+
+// Runs the generation while writing SSE events to the reply. The response
+// is returned at once; the work continues until the stream closes.
+function streamGuestDeck(context, generation, model, mode, chargeQuota) {
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  let open = true;
+  const write = (text) => {
+    if (!open) return;
+    // A closed connection (the visitor left) makes writes fail; stop writing.
+    writer.write(encoder.encode(text)).catch(() => { open = false; });
+  };
+  const send = (event, data) => write(formatSseEvent(event, data));
+
+  const work = (async () => {
+    // An early comment line opens the stream before the model's first token.
+    write(': stream open\n\n');
+    try {
+      const result = await generateGuestDeck({
+        ...generation,
+        onDelta: (text) => send('delta', { text }),
+        onReset: () => send('reset', {})
+      });
+      logOutcome(model, mode, result, true);
+      if (!result.ok) {
+        send('error', guestErrorBody(result.code).body);
+      } else {
+        send('done', { data: result.data, usage: await chargeQuota() });
+      }
+    } catch (err) {
+      console.error('generate-study-deck: unhandled stream error');
+      send('error', guestErrorBody('UNKNOWN_ERROR').body);
+    } finally {
+      open = false;
+      try { await writer.close(); } catch { /* already closed */ }
+    }
+  })();
+
+  if (typeof context.waitUntil === 'function') context.waitUntil(work);
+  return new Response(readable, { status: 200, headers: SAFE_SSE_HEADERS });
 }
 
 // Any non-POST method to this route (GET, PUT, etc.) gets a controlled error
@@ -253,7 +324,7 @@ function mapResponseIssueToErrorCode(issue, completion) {
 
 // Orchestrates the full guest generation attempt, including the single
 // controlled compact retry. Returns { ok, data?, code?, retried, completion }.
-async function generateGuestDeck({ apiKey, model, contentPart, mode, safeSubjectContext, sourceLength, maxOutputTokens }) {
+async function generateGuestDeck({ apiKey, model, contentPart, mode, safeSubjectContext, sourceLength, maxOutputTokens, onDelta, onReset }) {
   let primaryConfig;
   try {
     primaryConfig = buildModeConfig(mode, safeSubjectContext, sourceLength);
@@ -261,7 +332,7 @@ async function generateGuestDeck({ apiKey, model, contentPart, mode, safeSubject
     return { ok: false, code: 'INVALID_INPUT', retried: false };
   }
 
-  const firstAttempt = await fetchGeminiOnce({ apiKey, model, contentPart, modeConfig: primaryConfig, maxOutputTokens });
+  const firstAttempt = await fetchGeminiOnce({ apiKey, model, contentPart, modeConfig: primaryConfig, maxOutputTokens, onDelta });
   if (!firstAttempt.httpOk) {
     return { ok: false, code: firstAttempt.code, retried: false };
   }
@@ -293,7 +364,8 @@ async function generateGuestDeck({ apiKey, model, contentPart, mode, safeSubject
     return { ok: false, code: 'INVALID_INPUT', retried: false };
   }
 
-  const retryAttempt = await fetchGeminiOnce({ apiKey, model, contentPart, modeConfig: compactConfig, maxOutputTokens });
+  if (onReset) onReset();
+  const retryAttempt = await fetchGeminiOnce({ apiKey, model, contentPart, modeConfig: compactConfig, maxOutputTokens, onDelta });
   if (!retryAttempt.httpOk) {
     return { ok: false, code: retryAttempt.code, retried: true };
   }
@@ -320,57 +392,38 @@ async function generateGuestDeck({ apiKey, model, contentPart, mode, safeSubject
 // transport/HTTP/envelope-level failures, or { httpOk: true, text,
 // finishReason } for anything that got a normal candidate response — content
 // classification (empty/truncated/malformed/valid) happens one level up.
-async function fetchGeminiOnce({ apiKey, model, contentPart, modeConfig, maxOutputTokens }) {
+// With onDelta it uses streamGenerateContent and reports each piece of
+// ordinary (non-thought) text as it arrives.
+async function fetchGeminiOnce({ apiKey, model, contentPart, modeConfig, maxOutputTokens, onDelta }) {
   // Shared with the BYOK client: responseMimeType + responseJsonSchema,
   // server-owned maxOutputTokens, the model's documented thinking level,
   // and no deprecated sampling parameters.
   const requestBody = buildRestGenerateContentBody({ model, contentPart, modeConfig, maxOutputTokens });
+  const url = onDelta
+    ? `${GEMINI_ENDPOINT_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+    : `${GEMINI_ENDPOINT_BASE}/${encodeURIComponent(model)}:generateContent`;
 
   let response;
   try {
-    response = await fetch(
-      `${GEMINI_ENDPOINT_BASE}/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          // Header (not query string) so the credential never appears in a URL.
-          'x-goog-api-key': apiKey
-        },
-        body: JSON.stringify(requestBody)
-      }
-    );
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // Header (not query string) so the credential never appears in a URL.
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(requestBody)
+    });
   } catch (err) {
     console.error('generate-study-deck: network error calling Gemini');
     return { httpOk: false, code: 'GEMINI_SERVICE_UNAVAILABLE' };
   }
 
   if (!response.ok) {
-    let errBody = null;
-    try { errBody = await response.json(); } catch (err) { /* non-JSON error body */ }
-    const message = ((errBody && errBody.error && errBody.error.message) || '').toLowerCase();
-    // Safe to log: HTTP status and Google's short reason code. Never the
-    // full message (could echo request specifics) or the API key.
-    const googleStatus = (errBody && errBody.error && errBody.error.status) || 'unknown';
-    // Google's 4xx validation messages describe OUR request's structure
-    // (e.g. "Unknown name X at 'generationConfig'") — they do not echo
-    // guest-submitted content, so this is safe to log. Capped defensively.
-    const rawMessage = ((errBody && errBody.error && errBody.error.message) || '').slice(0, 300);
-    console.error(`generate-study-deck: Gemini call failed — http=${response.status} googleStatus=${googleStatus} message=${rawMessage}`);
-
-    let code = 'UNKNOWN_ERROR';
-    if (response.status === 429) {
-      code = message.includes('quota') ? 'GEMINI_QUOTA_EXCEEDED' : 'GEMINI_RATE_LIMIT';
-    } else if (response.status === 404) {
-      code = 'MODEL_UNAVAILABLE';
-    } else if (response.status >= 500) {
-      code = 'GEMINI_SERVICE_UNAVAILABLE';
-    } else if (response.status === 400 || response.status === 403) {
-      // Our own server-side key/config is the likely cause, not the guest's input.
-      code = 'SERVER_CONFIGURATION_ERROR';
-    }
-    return { httpOk: false, code };
+    return { httpOk: false, code: await mapGeminiHttpError(response) };
   }
+
+  if (onDelta) return readGeminiStream(response, onDelta);
 
   let payload;
   try {
@@ -390,4 +443,86 @@ async function fetchGeminiOnce({ apiKey, model, contentPart, modeConfig, maxOutp
   const text = extractCandidateText(payload);
 
   return { httpOk: true, text, finishReason };
+}
+
+// Reads a streamGenerateContent?alt=sse reply. Each event is a partial
+// GenerateContentResponse; text parts are concatenated in order and the
+// last finishReason wins.
+async function readGeminiStream(response, onDelta) {
+  let text = '';
+  let sawText = false;
+  let finishReason;
+  let blocked = false;
+  let streamError = false;
+
+  const parser = createSseParser(({ data }) => {
+    let chunk;
+    try {
+      chunk = JSON.parse(data);
+    } catch (err) {
+      return; // Ignore anything that isn't a JSON chunk.
+    }
+    if (chunk && chunk.error) {
+      streamError = true;
+      return;
+    }
+    if (chunk && chunk.promptFeedback && chunk.promptFeedback.blockReason) {
+      blocked = true;
+      return;
+    }
+    const piece = extractCandidateText(chunk);
+    if (piece) {
+      text += piece;
+      sawText = true;
+      onDelta(piece);
+    }
+    const reason = extractCandidateFinishReason(chunk);
+    if (reason) finishReason = reason;
+  });
+
+  try {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parser.feed(decoder.decode(value, { stream: true }));
+    }
+    parser.feed(decoder.decode());
+    parser.end();
+  } catch (err) {
+    console.error('generate-study-deck: Gemini stream interrupted');
+    return { httpOk: false, code: 'GEMINI_SERVICE_UNAVAILABLE' };
+  }
+
+  if (blocked) return { httpOk: true, text: null, finishReason: 'SAFETY' };
+  if (streamError) return { httpOk: false, code: 'GEMINI_SERVICE_UNAVAILABLE' };
+  return { httpOk: true, text: sawText ? text : null, finishReason };
+}
+
+// Maps a non-2xx Gemini reply to a controlled error code, logging only the
+// HTTP status, Google's short status and its (request-structure) message.
+async function mapGeminiHttpError(response) {
+  let errBody = null;
+  try { errBody = await response.json(); } catch (err) { /* non-JSON error body */ }
+  const message = ((errBody && errBody.error && errBody.error.message) || '').toLowerCase();
+  // Safe to log: HTTP status and Google's short reason code. Never the
+  // full message (could echo request specifics) or the API key.
+  const googleStatus = (errBody && errBody.error && errBody.error.status) || 'unknown';
+  // Google's 4xx validation messages describe OUR request's structure
+  // (e.g. "Unknown name X at 'generationConfig'") — they do not echo
+  // guest-submitted content, so this is safe to log. Capped defensively.
+  const rawMessage = ((errBody && errBody.error && errBody.error.message) || '').slice(0, 300);
+  console.error(`generate-study-deck: Gemini call failed — http=${response.status} googleStatus=${googleStatus} message=${rawMessage}`);
+
+  if (response.status === 429) {
+    return message.includes('quota') ? 'GEMINI_QUOTA_EXCEEDED' : 'GEMINI_RATE_LIMIT';
+  }
+  if (response.status === 404) return 'MODEL_UNAVAILABLE';
+  if (response.status >= 500) return 'GEMINI_SERVICE_UNAVAILABLE';
+  if (response.status === 400 || response.status === 403) {
+    // Our own server-side key/config is the likely cause, not the guest's input.
+    return 'SERVER_CONFIGURATION_ERROR';
+  }
+  return 'UNKNOWN_ERROR';
 }

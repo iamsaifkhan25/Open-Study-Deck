@@ -82,20 +82,21 @@ Guest Access and BYOK choose their models independently.
 *   **Turning on direct loading:** set `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true` as a **build** environment variable (Cloudflare Pages: Settings → Variables and Secrets, for Production and/or Preview), then redeploy. Only the exact value `true` enables it. It is read at build time, so changing it needs a new build. Check whether your visitors' jurisdictions require prior consent before enabling it.
 *   Analytics Preferences shows the current status and lets visitors Allow or Decline at any time. Declining after the tag has loaded stops further events, sets Google's `ga-disable` flag, and attempts to remove first-party `_ga` cookies.
 *   Advertising features stay off: Consent Mode defaults deny `ad_storage`, `ad_user_data`, and `ad_personalization`; Google Signals and ad personalization signals are disabled.
-*   Only the existing aggregate events are sent (`study_mode_selected`, `theme_selected`, `input_mode_selected`, `generation_started`, `generation_succeeded`, `generation_failed`, `guest_quota_exhausted`, `deck_exported`), with allow-listed parameters whose values must be short identifiers. The page URL is reported without its query string or fragment. Study content, generated decks, API keys, and personal data are never included.
+*   Only allow-listed aggregate events are sent (`study_mode_selected`, `theme_selected`, `input_mode_selected`, `generation_started`, `generation_succeeded`, `generation_failed`, `guest_quota_exhausted`, `deck_exported`, `review_started`, `review_completed`, `review_abandoned`), with allow-listed parameters whose values must be short identifiers. Review events carry only coarse bands (deck size such as `6-10`, score or progress such as `51-75`), never card text or exact counts. The page URL is reported without its query string or fragment. Study content, generated decks, API keys, and personal data are never included.
 
 ---
 
 ## 🛠️ Tech Stack
 
 *   **Frontend Core:** HTML5, CSS3, Vanilla ES6+ Javascript Modules.
-*   **AI Engine (BYOK):** Official Google GenAI SDK (`@google/genai`) imported directly from CDN.
-*   **AI Engine (Guest):** A Cloudflare Pages Function (`functions/api/generate-study-deck.js`) calling the Gemini REST API with a server-side credential.
+*   **AI Engine (BYOK):** Official Google GenAI SDK (`@google/genai`), bundled from npm and loaded only when you generate. Replies stream in with `generateContentStream`.
+*   **AI Engine (Guest):** A Cloudflare Pages Function (`functions/api/generate-study-deck.js`) calling the Gemini REST API with a server-side credential. It streams the reply to the browser as Server-Sent Events.
+*   **Live output:** decks are drawn while the model writes them. `shared/partial-json.js` reads the unfinished JSON; the finished deck is always validated before it is saved.
 *   **Bot Protection:** Cloudflare Turnstile for guest generation and donation order creation.
 *   **Guest Quota:** Cloudflare KV (`GUEST_USAGE`), storing only a salted hash of IP + date, never the raw IP.
 *   **Donations:** Razorpay Standard Checkout with Cloudflare Pages Functions for order creation, server-side payment confirmation, and signed webhook tracking. Razorpay remains the payment ledger; no payment database is required.
 *   **Analytics:** Google Analytics 4 via one shared initializer (`analytics-consent.js`); off until opted in unless `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true`.
-*   **Export Pipeline:** `html2canvas-pro` for rendering CSS box models and complex borders.
+*   **Export Pipeline:** `modern-screenshot` for PNG and clipboard images, plus Markdown and Anki CSV exporters.
 *   **Storage:** HTML5 LocalStorage & SessionStorage.
 
 ---
@@ -130,6 +131,22 @@ Live Site: [https://openstudydeck.com](https://openstudydeck.com)
 5.  Open the local address (typically `http://localhost:5173`) in your browser. `npm run dev` routes Guest Access and Razorpay API requests through the same Pages Function handlers used in production; external provider calls still require the corresponding local Test Mode credentials.
 
 For production-parity Cloudflare testing, see `docs/CLOUDFLARE_GUEST_AI_SETUP.md` and `docs/RAZORPAY_DONATION_WORKFLOW.md`. Production normally deploys from the Git-connected `master` branch. `npm run deploy:manual` is reserved for an explicit manual recovery release so the same commit is not deployed twice.
+
+---
+
+## ✅ Testing & Quality Checks
+
+| Command | What it checks |
+|---|---|
+| `npm test` | Unit and integration tests (Node test runner): prompts, validation, the guest function and its SSE stream, BYOK streaming, partial-JSON parsing, exports, library, review scheduler, analytics allow-list. |
+| `npm run test:e2e` | Browser tests with Playwright against the production build: guest mode (streaming, quota, Turnstile, errors, fallbacks), BYOK streaming, review analytics. Every external service is mocked. |
+| `npm run test:visual` | Screenshot tests: key screens in light and dark, desktop and mobile, each card theme, and the mid-stream preview. Baselines are in `e2e/__screenshots__/`. |
+| `npm run test:visual:update` | Re-records the baselines locally. |
+| `npm run lighthouse` | Builds, serves and audits five pages on mobile and desktop. Fails below the budgets in `scripts/lighthouse.mjs`; reports go to `reports/lighthouse/`. Set `LH_URL` to audit a deployed site. |
+
+The first time, install a browser with `npx playwright install chromium`. CI (`.github/workflows/ci.yml`) runs all of these on every push and pull request.
+
+Screenshot baselines are recorded on GitHub's Ubuntu runner, which CI compares against. Text anti-aliasing differs slightly between machines, so on macOS or Windows `npm run test:visual` reports small diffs even when nothing changed. After an intended design change, run the **Update screenshots** workflow from the Actions tab, download its `screenshot-baselines` artifact into `e2e/__screenshots__/`, check the images and commit them.
 
 ---
 

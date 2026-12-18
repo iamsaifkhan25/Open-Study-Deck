@@ -15,6 +15,11 @@
         retry on the same model. Safety blocks, empty and malformed
         responses are not retried.
 
+   Streaming: pass onDelta(text) to receive ordinary (non-thought) text as
+   it arrives, through ai.models.generateContentStream. onReset() is called
+   before the compact retry so a preview can start over. The finished text
+   is classified exactly as the non-streaming reply is.
+
    Content-level failures throw an Error with `.responseIssue` and
    `.completion` set. Nothing here logs keys, source content, generated
    content or provider error bodies.
@@ -36,20 +41,23 @@ import {
 
 export const BYOK_MAX_PROVIDER_CALLS = 2;
 
-export async function generateByokDeck({ ai, model, payloadObject, mode, subjectContext, sourceLength }) {
+export async function generateByokDeck({ ai, model, payloadObject, mode, subjectContext, sourceLength, onDelta, onReset }) {
   // Never send anything outside the curated catalog, even if a caller
   // passes a stale or tampered value.
   const selectedModel = normalizeByokModelPreference(model);
   const maxOutputTokens = getOutputTokenBudget(mode);
   const primaryModeConfig = buildModeConfig(mode, subjectContext, sourceLength);
 
-  const firstResponse = await callGeminiSdk(ai, selectedModel, payloadObject, primaryModeConfig, maxOutputTokens);
+  const stream = typeof onDelta === 'function' && ai && ai.models && typeof ai.models.generateContentStream === 'function';
+  const call = (modeConfig) => (stream
+    ? streamGeminiSdk(ai, selectedModel, payloadObject, modeConfig, maxOutputTokens, onDelta)
+    : callGeminiSdk(ai, selectedModel, payloadObject, modeConfig, maxOutputTokens).then((response) => ({
+      text: extractSdkResponseText(response),
+      finishReason: extractCandidateFinishReason(response)
+    })));
 
-  const firstClassification = classifyGeneratedResponse({
-    mode,
-    text: extractSdkResponseText(firstResponse),
-    finishReason: extractCandidateFinishReason(firstResponse)
-  });
+  const first = await call(primaryModeConfig);
+  const firstClassification = classifyGeneratedResponse({ mode, ...first });
 
   if (firstClassification.issue === RESPONSE_ISSUE.OK) {
     return { data: firstClassification.data, retried: false, model: selectedModel };
@@ -60,13 +68,9 @@ export async function generateByokDeck({ ai, model, payloadObject, mode, subject
   }
 
   const compactModeConfig = buildModeConfig(mode, subjectContext, sourceLength, { compact: true });
-  const retryResponse = await callGeminiSdk(ai, selectedModel, payloadObject, compactModeConfig, maxOutputTokens);
-
-  const retryClassification = classifyGeneratedResponse({
-    mode,
-    text: extractSdkResponseText(retryResponse),
-    finishReason: extractCandidateFinishReason(retryResponse)
-  });
+  if (stream && typeof onReset === 'function') onReset();
+  const retry = await call(compactModeConfig);
+  const retryClassification = classifyGeneratedResponse({ mode, ...retry });
 
   if (retryClassification.issue === RESPONSE_ISSUE.OK) {
     return { data: retryClassification.data, retried: true, model: selectedModel };
@@ -86,6 +90,33 @@ export async function callGeminiSdk(ai, model, payloadObject, modeConfig, maxOut
   return await ai.models.generateContent(
     buildSdkGenerateContentParams({ model, payloadObject, modeConfig, maxOutputTokens })
   );
+}
+
+// Streams one call. Each chunk is a partial response with the same
+// candidates shape; text is concatenated in order, the last finishReason
+// wins, and a prompt-level block reads as SAFETY. Errors thrown by the SDK
+// (before or during the stream) propagate unchanged.
+export async function streamGeminiSdk(ai, model, payloadObject, modeConfig, maxOutputTokens, onDelta) {
+  const iterable = await ai.models.generateContentStream(
+    buildSdkGenerateContentParams({ model, payloadObject, modeConfig, maxOutputTokens })
+  );
+  let text = '';
+  let sawText = false;
+  let finishReason;
+  for await (const chunk of iterable) {
+    if (chunk && chunk.promptFeedback && chunk.promptFeedback.blockReason) {
+      return { text: null, finishReason: 'SAFETY' };
+    }
+    const piece = extractCandidateText(chunk);
+    if (piece) {
+      text += piece;
+      sawText = true;
+      onDelta(piece);
+    }
+    const reason = extractCandidateFinishReason(chunk);
+    if (reason) finishReason = reason;
+  }
+  return { text: sawText ? text : null, finishReason };
 }
 
 // Reads ordinary (non-thought) text parts of the first candidate directly,

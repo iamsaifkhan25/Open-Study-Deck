@@ -214,7 +214,7 @@ describe('formatGuestModelNote', () => {
 
   test('index.html default guest note matches the unavailable message', () => {
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-    const note = html.match(/<p class="form-hint" id="model-selector-guest-note"[^>]*>([^<]*)<\/p>/);
+    const note = html.match(/<p class="field-hint" id="model-selector-guest-note"[^>]*>([^<]*)<\/p>/);
     assert.ok(note);
     assert.equal(note[1], formatGuestModelNote(null));
   });

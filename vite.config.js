@@ -53,10 +53,13 @@ async function invokePagesFunction(handler, req, res, env) {
   });
 
   try {
-    const response = await handler({ request, env });
+    const response = await handler({ request, env, waitUntil: () => {} });
     res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
-    const text = await response.text();
-    res.end(text);
+    // Pipe rather than buffer, so streamed (SSE) replies arrive live.
+    if (response.body) {
+      for await (const chunk of response.body) res.write(chunk);
+    }
+    res.end();
   } catch (err) {
     res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: { code: 'UNKNOWN_ERROR', message: 'Local dev handler failed.' } }));
@@ -94,6 +97,20 @@ export default defineConfig(({ mode, command }) => {
     GUEST_USAGE: devGuestUsageKv
   };
 
+  async function pagesFunctionsMiddleware(req, res, next) {
+    const url = new URL(req.url, 'http://localhost');
+    const routes = {
+      'POST /api/generate-study-deck': guestGeneratePost,
+      'GET /api/public-config': publicConfigGet,
+      'POST /api/create-order': createOrderPost,
+      'POST /api/verify-payment': verifyPaymentPost,
+      'POST /api/webhook/razorpay': razorpayWebhookPost
+    };
+    const handler = routes[`${req.method} ${url.pathname}`];
+    if (!handler) return next();
+    await invokePagesFunction(handler, req, res, devEnv);
+  }
+
   return {
     build: {
       rolldownOptions: {
@@ -125,31 +142,13 @@ export default defineConfig(({ mode, command }) => {
       },
       {
         name: 'pages-functions-local-runtime',
+        // Same handlers for `vite` and `vite preview`, so the production
+        // build can be tested (Playwright, Lighthouse) with a working /api.
         configureServer(server) {
-          server.middlewares.use(async (req, res, next) => {
-            const url = new URL(req.url, 'http://localhost');
-            if (url.pathname === '/api/generate-study-deck' && req.method === 'POST') {
-              await invokePagesFunction(guestGeneratePost, req, res, devEnv);
-              return;
-            }
-            if (url.pathname === '/api/public-config' && req.method === 'GET') {
-              await invokePagesFunction(publicConfigGet, req, res, devEnv);
-              return;
-            }
-            if (url.pathname === '/api/create-order' && req.method === 'POST') {
-              await invokePagesFunction(createOrderPost, req, res, devEnv);
-              return;
-            }
-            if (url.pathname === '/api/verify-payment' && req.method === 'POST') {
-              await invokePagesFunction(verifyPaymentPost, req, res, devEnv);
-              return;
-            }
-            if (url.pathname === '/api/webhook/razorpay' && req.method === 'POST') {
-              await invokePagesFunction(razorpayWebhookPost, req, res, devEnv);
-              return;
-            }
-            next();
-          });
+          server.middlewares.use(pagesFunctionsMiddleware);
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use(pagesFunctionsMiddleware);
         }
       }
     ]

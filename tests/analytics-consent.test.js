@@ -141,6 +141,32 @@ describe('event payloads', () => {
   });
 });
 
+describe('review and delivery events', () => {
+  test('review events pass with band parameters only', async () => {
+    const m = await freshModule();
+    assert.deepEqual(
+      m.sanitizeAnalyticsEvent('review_started', { review_scope: 'due', deck_size: '6-10', card_count: 8, deck_title: 'Biology' }),
+      { name: 'review_started', params: { review_scope: 'due', deck_size: '6-10' } }
+    );
+    assert.deepEqual(
+      m.sanitizeAnalyticsEvent('review_completed', { deck_size: '21-plus', score_band: '76-100' }).params,
+      { deck_size: '21-plus', score_band: '76-100' }
+    );
+    assert.deepEqual(
+      m.sanitizeAnalyticsEvent('review_abandoned', { deck_size: '1-5', progress_band: '0-25', question: 'What is DNA?' }).params,
+      { deck_size: '1-5', progress_band: '0-25' }
+    );
+  });
+
+  test('generation_succeeded may say whether the deck was streamed', async () => {
+    const m = await freshModule();
+    assert.deepEqual(
+      m.sanitizeAnalyticsEvent('generation_succeeded', { access_mode: 'guest', delivery: 'stream' }).params,
+      { access_mode: 'guest', delivery: 'stream' }
+    );
+  });
+});
+
 describe('page-load behaviour', () => {
   test('default deployment, no choice: no banner, no tag, no events', async () => {
     const m = await freshModule();

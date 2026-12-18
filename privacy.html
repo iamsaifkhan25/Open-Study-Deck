@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Privacy Policy | Open Study Deck</title>
   
   <meta name="description" content="Read our privacy policy. Open Study Deck stores your decks and preferences in your browser with no account database. AI generation is sent to Google Gemini directly (BYOK) or via our protected guest gateway. You control Analytics from Analytics Preferences.">
@@ -10,12 +10,9 @@
   <link rel="canonical" href="https://openstudydeck.com/privacy">
   <meta name="robots" content="index, follow">
   
-  <!-- Fonts: Inter & JetBrains Mono -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  
-  <!-- Stylesheets -->
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="style.css">
   
   <!-- Favicon and Manifest -->
@@ -25,83 +22,68 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-title" content="OSDeck" />
   <link rel="manifest" href="/site.webmanifest" />
-  
-  <!-- Back to Top Button Component -->
-  <script type="module" src="back-to-top.js"></script>
-  <script type="module" src="analytics-consent.js"></script>
 </head>
-<body>
+<body class="page-sub">
   <script>
-    if (localStorage.getItem('theme') === 'dark') {
-      document.body.classList.add('dark-mode');
-    }
+    /* Apply the saved light/dark theme before first paint (no flash). */
+    try {
+      var m = localStorage.getItem('openstudydeck_theme_mode') || localStorage.getItem('theme');
+      if (m === 'dark' || (m !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.body.classList.add('dark-mode');
+      }
+    } catch (e) { /* storage unavailable */ }
   </script>
 
-  <!-- FIXED TOP LEFT LOGO BRAND -->
-  <a href="/" class="fixed-header-logo show" id="fixed-logo" style="text-decoration: none;">
-    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M19 3H5C3.89543 3 3 3.89543 3 5V19C3 20.1046 3.89543 21 5 21H19C20.1046 21 21 20.1046 21 19V5C21 3.89543 20.1046 3 19 3Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-      <path d="M7 8H17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-      <path d="M7 12H17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-      <path d="M7 16H13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    </svg>
-    <span class="logo-name">Open Study Deck</span>
-  </a>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-  <!-- TOP RIGHT FLOATING UTILITIES -->
-  <div class="top-right-utilities">
-    <button class="utility-circle-btn" id="theme-toggle-btn" aria-label="Toggle Theme">
-      <svg class="sun-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
-        <circle cx="12" cy="12" r="5"></circle>
-        <line x1="12" y1="1" x2="12" y2="3"></line>
-        <line x1="12" y1="21" x2="12" y2="23"></line>
-        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-        <line x1="1" y1="12" x2="3" y2="12"></line>
-        <line x1="21" y1="12" x2="23" y2="12"></line>
-        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-      </svg>
-      <svg class="moon-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-      </svg>
-    </button>
-    <a href="/" class="utility-circle-btn" data-tooltip="Go Home" aria-label="Home" style="text-decoration: none;">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-        <polyline points="9 22 9 12 15 12 15 22"></polyline>
-      </svg>
-    </a>
-  </div>
+  <header class="site-header" id="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="/" aria-label="Open Study Deck — home">
+        <span class="brand-mark"><svg class="icon"><use href="/icons.svg#logo"/></svg></span>
+        <span class="brand-name">Open Study Deck</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="/#studio" class="nav-link">Studio</a>
+        <a href="/#library" class="nav-link">Library</a>
+        <a href="/#faq" class="nav-link">FAQ</a>
+        <a href="about" class="nav-link">About</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="btn btn-ghost btn-icon btn-sm theme-toggle" id="theme-toggle-btn" aria-label="Toggle dark mode">
+          <svg class="icon sun-icon"><use href="/icons.svg#sun"/></svg>
+          <svg class="icon moon-icon"><use href="/icons.svg#moon"/></svg>
+        </button>
+        <a href="/#studio" class="btn btn-primary btn-sm">Open studio</a>
+      </div>
+    </div>
+  </header>
 
-  <!-- CONTENT WRAPPER -->
-  <div class="scroll-container">
-    <section class="scroll-page studio-page" style="padding-top: 100px;">
-      <div class="page-container" style="max-width: 800px; padding: 0 var(--space-md);">
+  <main id="main" class="page-main">
+    <div class="page-container">
         
         <header class="section-page-header">
           <span class="page-eyebrow">Data Sovereignty</span>
-          <h2>Privacy Policy</h2>
+          <h1>Privacy Policy</h1>
         </header>
 
-        <div class="workspace-card flex-col" style="gap: var(--space-md); padding: var(--space-xl); margin-bottom: var(--space-xl);">
-          <h3 class="settings-card-title">1. Introduction</h3>
-          <p class="settings-card-text">Welcome to Open Study Deck ("we", "our", "us"). This Privacy Policy explains what happens to your information when you use our study studio. Open Study Deck uses a browser-first architecture: we do not operate an account database or a cloud database for your decks. That said, the app does rely on a handful of third-party services (Google Gemini, FormSubmit, Razorpay, and a few CDN-hosted libraries) to function, and this page explains exactly what each of them sees.</p>
+        <div class="workspace-card flex-col">
+          <h2 class="settings-card-title">1. Introduction</h2>
+          <p class="settings-card-text">Welcome to Open Study Deck ("we", "our", "us"). This Privacy Policy explains what happens to your information when you use our study studio. Open Study Deck uses a browser-first architecture: we do not operate an account database or a cloud database for your decks. That said, the app does rely on a handful of third-party services (Google Gemini, Cloudflare, FormSubmit and Razorpay) to function, and this page explains exactly what each of them sees.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">2. No Account Database</h3>
+          <h2 class="settings-card-title">2. No Account Database</h2>
           <p class="settings-card-text">Open Study Deck has no user-account system and no cloud database of your decks. There is no signup, login, or profile. We do not collect an email address, name, or other identifying information just to let you use the study tools.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">3. Two Ways to Generate a Deck</h3>
+          <h2 class="settings-card-title">3. Two Ways to Generate a Deck</h2>
           <p class="settings-card-text">Open Study Deck offers two access modes, and they handle your content differently. Your library and interface state remain browser-first either way &mdash; AI generation itself always requires sending content to Google Gemini, either directly in BYOK mode or through the protected Open Study Deck guest gateway. Neither mode should be described as fully local.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">4. Guest Access (no API key)</h3>
-          <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
+          <h2 class="settings-card-title">4. Guest Access (no API key)</h2>
+          <ul class="settings-card-text">
             <li>The text or image you submit is sent from your browser to an Open Study Deck Cloudflare Function.</li>
             <li>That Function forwards your content to Google Gemini using a shared, server-side credential and returns the generated deck to your browser.</li>
             <li>Open Study Deck does not intentionally retain your submitted content or the generated response &mdash; there is no database storing guest generations.</li>
@@ -113,8 +95,8 @@
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">5. Bring Your Own Key (BYOK)</h3>
-          <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
+          <h2 class="settings-card-title">5. Bring Your Own Key (BYOK)</h2>
+          <ul class="settings-card-text">
             <li>By default, your Gemini API key is kept in your browser's <code>sessionStorage</code> for the current tab, and clears when that tab or browser session ends.</li>
             <li>If you check "Remember this key on this device," the key is instead saved in your browser's <code>localStorage</code> so it persists across visits on that browser. Only enable this on a device you trust.</li>
             <li>Your key and your submitted text/image are sent directly from your browser to the Google Gemini API over HTTPS. Open Study Deck does not proxy, intercept, or receive the BYOK request &mdash; it never touches an Open Study Deck server.</li>
@@ -124,113 +106,101 @@
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">6. Local Browser Storage &amp; Data Retention</h3>
-          <p class="settings-card-text">Your generated study decks, theme/model/access-mode preferences, and (in BYOK mode, depending on your "Remember this key" choice) your API key are stored locally in your browser using <code>localStorage</code> and/or <code>sessionStorage</code>. This data can be erased by you at any time &mdash; via the "Clear Key" or "Clear All Decks" buttons in Settings &mdash; and can also be erased by ordinary browser behavior you don't control from our side: clearing site data, browser cleanup tools, private/incognito sessions ending, or switching to a different device or browser.</p>
+          <h2 class="settings-card-title">6. Local Browser Storage &amp; Data Retention</h2>
+          <p class="settings-card-text">Your generated study decks, flashcard review progress, theme/model/access-mode preferences, and (in BYOK mode, depending on your "Remember this key" choice) your API key are stored locally in your browser using <code>localStorage</code> and/or <code>sessionStorage</code>. This data can be erased by you at any time &mdash; via "Remove key" in the API key dialog or "Clear all" in your Library &mdash; and can also be erased by ordinary browser behavior you don't control from our side: clearing site data, browser cleanup tools, private/incognito sessions ending, or switching to a different device or browser.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">7. Cookies &amp; Analytics</h3>
+          <h2 class="settings-card-title">7. Cookies &amp; Analytics</h2>
           <p class="settings-card-text">Open Study Deck can use Google Analytics (measurement ID G-LTBKKM734X) to understand aggregate product usage, such as which study modes are used and whether generation succeeds. No consent banner appears automatically; the "Analytics Preferences" link in the site footer opens the controls at any time and shows whether Analytics is currently on.</p>
-          <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
+          <ul class="settings-card-text">
             <li>By default, Analytics is off: it is not loaded, and no Analytics cookies or requests occur, unless you click "Allow Analytics" in Analytics Preferences.</li>
             <li>The site operator can configure a deployment to load Analytics when a page opens, before you make a choice. Where that is enabled, Analytics Preferences says Analytics is on, and you can turn it off there at any time.</li>
             <li>A saved "Decline" always takes precedence: Analytics is not loaded and no Analytics events are sent, whatever the deployment's configuration.</li>
             <li>When enabled, Analytics is limited to ordinary page-view and product-event measurement. We do not enable advertising features, Google Signals, or personalized-advertising signals, and we do not create a user ID. The page address is reported without its query string or fragment.</li>
-            <li>Study content, generated answers, API keys, filenames, deck titles, subject context, pasted text, image data, email addresses, donation messages, and raw error messages are never intentionally sent as analytics data. Custom events come from a fixed list and carry only controlled values like a study mode name or a generic failure category.</li>
+            <li>Study content, generated answers, API keys, filenames, deck titles, subject context, pasted text, image data, email addresses, donation messages, and raw error messages are never intentionally sent as analytics data. Custom events come from a fixed list and carry only controlled values like a study mode name, a generic failure category, or a coarse band such as “6–10 cards” for flashcard reviews.</li>
             <li>You can change your decision at any time via the "Analytics Preferences" link in the site footer. Declining after Analytics has loaded stops future events and attempts to remove first-party Google Analytics cookies from your browser.</li>
           </ul>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">8. Information You Voluntarily Provide</h3>
+          <h2 class="settings-card-title">8. Information You Voluntarily Provide</h2>
           <p class="settings-card-text">Some parts of the site collect information only because you choose to submit it:</p>
-          <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
+          <ul class="settings-card-text">
             <li><strong>Contact form:</strong> the name, email address, and message you enter are sent via FormSubmit to the developer's inbox.</li>
             <li><strong>Donations:</strong> if you choose to support the project financially, card, bank, contact, and other checkout details are collected and processed by Razorpay, not by an Open Study Deck payment form. Open Study Deck's Cloudflare Functions create the order, authenticate Razorpay's payment result, and receive signed lifecycle webhooks. Open Study Deck does not operate a payment database; limited workflow logs may contain the Razorpay order, payment, or event ID, amount, currency, and status, while Razorpay retains the transaction record. Your optional support message is not sent to Razorpay or stored by the site; after a confirmed payment, your browser may prepare it in an email addressed to the developer.</li>
           </ul>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">9. Third-Party Services</h3>
+          <h2 class="settings-card-title">9. Third-Party Services</h2>
           <p class="settings-card-text">The application currently relies on the following third-party services. Each can receive ordinary technical request information (such as your IP address, browser/user-agent string, and the resource requested) as a normal part of serving their content, in addition to anything described above:</p>
-          <ul class="settings-card-text" style="list-style-type: disc; margin-left: var(--space-lg); space-y: var(--space-xs);">
+          <ul class="settings-card-text">
             <li><strong>Google Gemini API:</strong> processes the text/images and, in BYOK mode, your API key, to generate study decks. Governed by Google's terms and privacy policy.</li>
             <li><strong>Cloudflare (Pages Functions, KV, Turnstile):</strong> hosts the Guest Access and payment-verification gateways, temporarily stores hashed guest-quota records, verifies Turnstile challenges, and may retain ordinary Function logs including the limited donation workflow fields described in Section 8.</li>
             <li><strong>Google Analytics:</strong> aggregate product analytics, loaded only if you allow it or the deployment is configured to load it and you have not declined. See Section 7.</li>
             <li><strong>FormSubmit:</strong> forwards Contact page submissions (name, email, message) to the developer's inbox.</li>
             <li><strong>Razorpay:</strong> hosts checkout, processes payment information for voluntary donations, and retains the authoritative order and transaction record under its applicable terms and privacy policy.</li>
-            <li><strong>Google Fonts:</strong> serves the Inter and JetBrains Mono webfonts used across the site.</li>
-            <li><strong>jsDelivr:</strong> a CDN used to load the html2canvas library and the Google GenAI SDK used to call Gemini in BYOK mode.</li>
-            <li><strong>Tailwind CDN:</strong> loads Tailwind's utility CSS engine used for portions of the layout.</li>
           </ul>
+          <p class="settings-card-text">Fonts (Geist), the Google GenAI SDK and the image-export library are bundled with the site and served from openstudydeck.com itself, so loading the page doesn't contact a font service or a third-party CDN.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">10. AI-Generated Content</h3>
+          <h2 class="settings-card-title">10. AI-Generated Content</h2>
           <p class="settings-card-text">Study decks are generated by an AI model and can be inaccurate, incomplete, or outdated. Always verify important facts before relying on generated content for exams or academic submissions.</p>
 
           <hr class="card-divider">
 
-          <h3 class="settings-card-title">11. Contact Us</h3>
+          <h2 class="settings-card-title">11. Contact Us</h2>
           <p class="settings-card-text">If you have any questions regarding this Privacy Policy, you can reach out via our contact portal or by emailing the developer directly at <strong>harukiwaves@zohomail.in</strong>.</p>
         </div>
 
+      
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="/">
+          <span class="brand-mark"><svg class="icon"><use href="/icons.svg#logo"/></svg></span>
+          <span class="brand-name">Open Study Deck</span>
+        </a>
+        <p>Free, browser-first study decks from your notes. No accounts, no paywalls.</p>
       </div>
-    </section>
+      <nav class="footer-col" aria-label="Product">
+        <h2 class="footer-heading">Product</h2>
+        <ul>
+          <li><a href="/#studio">Studio</a></li>
+          <li><a href="/#library">Library</a></li>
+          <li><a href="/#faq">FAQ</a></li>
+        </ul>
+      </nav>
+      <nav class="footer-col" aria-label="Project">
+        <h2 class="footer-heading">Project</h2>
+        <ul>
+          <li><a href="about">About</a></li>
+          <li><a href="projects">Other projects</a></li>
+          <li><a href="contact">Contact</a></li>
+        </ul>
+      </nav>
+      <nav class="footer-col" aria-label="Legal">
+        <h2 class="footer-heading">Legal</h2>
+        <ul>
+          <li><a href="privacy">Privacy policy</a></li>
+          <li><a href="terms">Terms &amp; conditions</a></li>
+          <li><a href="#" data-analytics-preferences-trigger>Analytics Preferences</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="container footer-bottom">
+      <span>© <span data-current-year>2026</span> Open Study Deck</span>
+      <span>Your decks stay in your browser.</span>
+    </div>
+  </footer>
 
-    <!-- FOOTER -->
-    <footer class="app-footer">
-      <div class="footer-inner">
-        <span>Open Study Deck • Privacy-First AI Card Studio</span>
-        <div style="display: flex; gap: var(--space-md); align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-          <a href="about" class="scroll-top-link">About Us</a>
-          <a href="projects" class="scroll-top-link">Other Projects</a>
-          <a href="privacy" class="scroll-top-link">Privacy Policy</a>
-          <a href="terms" class="scroll-top-link">Terms & Conditions</a>
-          <a href="contact" class="scroll-top-link">Contact Us</a>
-          <a href="/#faq-section" class="scroll-top-link">FAQ</a>
-          <a href="#" class="scroll-top-link" data-analytics-preferences-trigger>Analytics Preferences</a>
-          <a href="/" class="scroll-top-link">Home</a>
-        </div>
-      </div>
-    </footer>
-  </div>
-
-  <script>
-    const themeBtn = document.getElementById('theme-toggle-btn');
-    const sunIcon = themeBtn.querySelector('.sun-icon');
-    const moonIcon = themeBtn.querySelector('.moon-icon');
-
-    function updateIcons() {
-      const isDark = document.body.classList.contains('dark-mode');
-      if (isDark) {
-        sunIcon.style.display = 'block';
-        moonIcon.style.display = 'none';
-      } else {
-        sunIcon.style.display = 'none';
-        moonIcon.style.display = 'block';
-      }
-    }
-
-    updateIcons();
-
-  </script>
-  <script type="module">
-    import { toggleThemeWithReveal } from './shared/theme-reveal.js';
-
-    // Initialization stays in the classic script above; this only handles
-    // presses, revealing the new theme from the button where supported.
-    const themeToggle = document.getElementById('theme-toggle-btn');
-    themeToggle.addEventListener('click', () => {
-      toggleThemeWithReveal({
-        trigger: themeToggle,
-        apply: (isDark) => {
-          document.body.classList.toggle('dark-mode', isDark);
-          localStorage.setItem('theme', isDark ? 'dark' : 'light');
-          updateIcons();
-        }
-      });
-    });
-  </script>
+  <script type="module" src="back-to-top.js"></script>
+  <script type="module" src="analytics-consent.js"></script>
+  <script type="module" src="site.js"></script>
 </body>
 </html>

@@ -13,10 +13,23 @@
     "build:functions": "wrangler pages functions build --outdir .wrangler/functions-build",
     "preview": "vite preview",
     "test": "node --test tests/*.test.js",
-    "deploy:manual": "npx wrangler pages deploy ./dist --project-name openstudydeck --branch master"
+    "deploy:manual": "npx wrangler pages deploy ./dist --project-name openstudydeck --branch master",
+    "test:e2e": "playwright test --project=desktop --project=mobile",
+    "test:visual": "playwright test --project=visual-desktop --project=visual-mobile",
+    "test:visual:update": "playwright test --project=visual-desktop --project=visual-mobile --update-snapshots",
+    "lighthouse": "node scripts/lighthouse.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "chrome-launcher": "^1.2.3",
+    "lighthouse": "^13.9.0",
     "vite": "^8.2.2",
     "wrangler": "^4.125.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@google/genai": "^3.11.1",
+    "modern-screenshot": "^4.7.0"
   }
 }
