@@ -112,7 +112,7 @@ test.describe('guest mode — available', () => {
     await expect(page.locator('#history-list .library-card')).toHaveCount(0);
   });
 
-  test('daily limit: offers to switch to your own key', async ({ page }) => {
+  test('daily limit: says when more arrive, with your own key as a secondary choice', async ({ page }) => {
     await mockGuestGeneration(page, {
       status: 429,
       json: { error: { code: 'GUEST_DAILY_LIMIT_REACHED', message: "Guest access has reached today's allowance.", resetsAt: '2030-01-01T00:00:00Z', usage: { remaining: 0, limit: 5 } } }
@@ -121,10 +121,10 @@ test.describe('guest mode — available', () => {
     await pasteNotes(page);
     await page.locator('#generate-btn').click();
 
-    const limitToast = toast(page, 'error');
-    await expect(limitToast).toBeVisible();
-    await expect(page.locator('#guest-quota-text')).toHaveText('No guest generations left today');
-    await limitToast.getByRole('button', { name: 'Use my key' }).click();
+    await expect(toast(page, 'info')).toContainText('More arrive at 12:00 AM');
+    await expect(page.locator('#guest-quota-text')).toHaveText('No free generations left today');
+    await expect(page.locator('#guest-status-message')).toContainText('More arrive at 12:00 AM');
+    await page.locator('#use-own-key-btn').click();
     await expect(page.locator('#access-mode-byok')).toBeChecked();
     await expect(page.locator('#api-modal')).toBeVisible();
   });
@@ -139,6 +139,40 @@ test.describe('guest mode — available', () => {
     await page.locator('#generate-btn').click();
     await expect(toast(page, 'error')).toBeVisible();
     await expect(page.locator('#guest-status-message')).not.toBeEmpty();
+  });
+});
+
+test.describe('guest mode — allowance on page load', () => {
+  test.beforeEach(({ page }) => stubTurnstile(page));
+
+  test('shows what is left before anything is generated', async ({ page }) => {
+    await mockPublicConfig(page, { guestRemaining: 3, guestLimitCode: null, guestResetsAt: '2030-01-01T00:00:00Z' });
+    await page.goto('/#studio');
+    await expect(page.locator('#guest-quota-text')).toHaveText('3 free generations left today');
+    await expect(page.locator('#guest-quota-count')).toHaveText('3/5');
+    await expect(page.locator('#use-own-key-btn')).toBeHidden();
+  });
+
+  test('explains a used-up site allowance, and it survives the verification check', async ({ page }) => {
+    await mockPublicConfig(page, { guestRemaining: 0, guestLimitCode: 'GUEST_SITE_LIMIT_REACHED', guestResetsAt: '2030-01-01T00:00:00Z' });
+    await page.goto('/#studio');
+    await expect(page.locator('.turnstile-stub')).toBeVisible();
+    await expect(page.locator('#guest-status-message')).toContainText('Everyone’s free generations for today are used up.');
+    await expect(page.locator('#use-own-key-btn')).toBeVisible();
+  });
+
+  test('your own key is chosen under advanced options, and easy to leave', async ({ page }) => {
+    await mockPublicConfig(page);
+    await openStudio(page);
+    await expect(page.locator('#api-modal-trigger')).toBeHidden();
+    await expect(page.locator('label[for="access-mode-byok"]')).toBeHidden();
+    await page.locator('details.options > summary').click();
+    await page.locator('label[for="access-mode-byok"]').click();
+    await expect(page.locator('#byok-panel')).toBeVisible();
+    await expect(page.locator('#api-modal-trigger')).toBeVisible();
+    await page.locator('#use-guest-btn').click();
+    await expect(page.locator('#guest-panel')).toBeVisible();
+    await expect(page.locator('#access-mode-guest')).toBeChecked();
   });
 });
 
@@ -190,7 +224,8 @@ test.describe('guest mode — unavailable', () => {
     fail = false;
     await retry.click();
     await expect(page.locator('#access-mode-guest')).toBeEnabled();
-    await page.locator('label[for="access-mode-guest"]').click();
+    // The outage caused the switch, so guest access comes back by itself.
+    await expect(page.locator('#guest-panel')).toBeVisible();
     await expect(page.locator('#guest-quota-text')).toHaveText('Up to 5 free generations today');
   });
 });

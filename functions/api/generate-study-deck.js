@@ -57,7 +57,9 @@ import {
 import { guestErrorResponse, guestErrorBody, SAFE_JSON_HEADERS, SAFE_SSE_HEADERS } from '../_lib/errors.js';
 import { createSseParser, formatSseEvent } from '../../shared/sse.js';
 import { verifyTurnstileToken } from '../_lib/turnstile.js';
-import { getQuotaKey, readGuestUsage, incrementGuestUsage } from '../_lib/quota.js';
+import {
+  getGuestLimits, identifyGuest, readGuestUsage, reserveGuestAttempt, chargeGuestVisitor
+} from '../_lib/quota.js';
 
 // Generous ceiling on the whole request body (JSON wrapper + base64 image
 // overhead on top of the ~4MB raw-image cap). Guards against oversized
@@ -186,19 +188,25 @@ export async function onRequestPost(context) {
       return guestErrorResponse('TURNSTILE_FAILED');
     }
 
-    // --- Daily quota (checked before spending a Gemini call) ---
+    // --- Daily quotas (checked before spending a Gemini call) ---
     if (!env.GUEST_USAGE) {
       console.error('generate-study-deck: SERVER_CONFIGURATION_ERROR — missing GUEST_USAGE KV binding');
       return guestErrorResponse('SERVER_CONFIGURATION_ERROR');
     }
-    const dailyLimit = Number(env.GUEST_DAILY_LIMIT) > 0 ? Number(env.GUEST_DAILY_LIMIT) : 5;
-    const quotaKey = await getQuotaKey(request, env.RATE_LIMIT_SALT || '');
-    const usage = await readGuestUsage(env.GUEST_USAGE, quotaKey, dailyLimit);
-    if (usage.remaining <= 0) {
-      return guestErrorResponse('GUEST_DAILY_LIMIT_REACHED', {
+    const limits = getGuestLimits(env);
+    const guest = await identifyGuest(request, env.RATE_LIMIT_SALT);
+    // Replaces a missing or expired visitor cookie, such as on a page left
+    // open past midnight UTC.
+    const withCookie = (response) => {
+      if (guest.setCookie) response.headers.append('Set-Cookie', guest.setCookie);
+      return response;
+    };
+    const usage = await readGuestUsage(env.GUEST_USAGE, guest, limits);
+    if (usage.limitCode) {
+      return withCookie(guestErrorResponse(usage.limitCode, {
         resetsAt: usage.resetsAt,
-        usage: { remaining: 0, limit: dailyLimit, resetsAt: usage.resetsAt }
-      });
+        usage: { remaining: 0, limit: limits.visitor, resetsAt: usage.resetsAt }
+      }));
     }
 
     const sourceLength = inputType === 'text' ? contentPart.text.length : 0;
@@ -214,32 +222,36 @@ export async function onRequestPost(context) {
       maxOutputTokens
     };
 
-    // Charges quota after a successful generation and returns the usage
-    // block for the reply. The compact retry never costs a second use.
-    const chargeQuota = async () => {
-      const newCount = await incrementGuestUsage(env.GUEST_USAGE, quotaKey, usage.count);
-      return {
-        remaining: Math.max(0, dailyLimit - newCount),
-        limit: dailyLimit,
-        resetsAt: usage.resetsAt
-      };
-    };
+    // Counts the attempt towards the network and site limits, whatever the
+    // outcome. Fails closed: see reserveGuestAttempt().
+    if (!await reserveGuestAttempt(env.GUEST_USAGE, guest, usage)) {
+      console.error('generate-study-deck: could not record the attempt in GUEST_USAGE; generation refused');
+      return guestErrorResponse('GUEST_COUNTER_UNAVAILABLE');
+    }
+
+    // Charges the visitor after a successful generation and returns the
+    // usage block for the reply. The compact retry never costs a second use.
+    const chargeQuota = async () => ({
+      remaining: await chargeGuestVisitor(env.GUEST_USAGE, guest, usage),
+      limit: limits.visitor,
+      resetsAt: usage.resetsAt
+    });
 
     if (wantsEventStream(request)) {
-      return streamGuestDeck(context, generation, guestModel, mode, chargeQuota);
+      return withCookie(streamGuestDeck(context, generation, guestModel, mode, chargeQuota));
     }
 
     const geminiResult = await generateGuestDeck(generation);
     logOutcome(guestModel, mode, geminiResult, false);
 
     if (!geminiResult.ok) {
-      return guestErrorResponse(geminiResult.code);
+      return withCookie(guestErrorResponse(geminiResult.code));
     }
 
-    return new Response(JSON.stringify({
+    return withCookie(new Response(JSON.stringify({
       data: geminiResult.data,
       usage: await chargeQuota()
-    }), { status: 200, headers: SAFE_JSON_HEADERS });
+    }), { status: 200, headers: SAFE_JSON_HEADERS }));
 
   } catch (err) {
     // Deliberately generic — never log request/response content or secrets.

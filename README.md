@@ -93,7 +93,7 @@ Guest Access and BYOK choose their models independently.
 *   **AI Engine (Guest):** A Cloudflare Pages Function (`functions/api/generate-study-deck.js`) calling the Gemini REST API with a server-side credential. It streams the reply to the browser as Server-Sent Events.
 *   **Live output:** decks are drawn while the model writes them. `shared/partial-json.js` reads the unfinished JSON; the finished deck is always validated before it is saved.
 *   **Bot Protection:** Cloudflare Turnstile for guest generation and donation order creation.
-*   **Guest Quota:** Cloudflare KV (`GUEST_USAGE`), storing only a salted hash of IP + date, never the raw IP.
+*   **Guest Quota:** Cloudflare KV (`GUEST_USAGE`), storing daily counts per browser, per network and for the whole site under salted hashes, never the raw IP. Limits: `GUEST_DAILY_LIMIT`, `GUEST_NETWORK_DAILY_LIMIT`, `GUEST_SITE_DAILY_LIMIT`.
 *   **Donations:** Razorpay Standard Checkout with Cloudflare Pages Functions for order creation, server-side payment confirmation, and signed webhook tracking. Razorpay remains the payment ledger; no payment database is required.
 *   **Analytics:** Google Analytics 4 via one shared initializer (`analytics-consent.js`); off until opted in unless `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true`.
 *   **Export Pipeline:** `modern-screenshot` for PNG and clipboard images, plus Markdown and Anki CSV exporters.
@@ -155,7 +155,7 @@ Screenshot baselines are recorded on GitHub's Ubuntu runner, which CI compares a
 Open Study Deck uses a privacy-conscious, browser-first architecture. Your library and interface state stay in your browser; AI generation always requires sending content to Google Gemini, either directly (BYOK) or through Open Study Deck's protected guest gateway (Guest Access) — neither path is "fully local."
 
 *   Open Study Deck does not operate an account database or a cloud database for your decks.
-*   **Guest Access:** your text/image is sent from your browser to an Open Study Deck Cloudflare Function, which forwards it to Gemini using a shared server-side credential and returns the result. Nothing is intentionally retained. A salted hash of your IP + date is stored temporarily in Cloudflare KV only to enforce a daily quota — never your raw IP.
+*   **Guest Access:** your text/image is sent from your browser to an Open Study Deck Cloudflare Function, which forwards it to Gemini using a shared server-side credential and returns the result. Nothing is intentionally retained. A random cookie that expires at midnight UTC, and salted hashes of it and of your IP + date stored temporarily in Cloudflare KV, are used only to enforce daily quotas — never your raw IP.
 *   **BYOK:** your API key is stored in `sessionStorage` by default, or in `localStorage` only if you opt in via "Remember this key on this device." Your key and content are sent directly from your browser to Google Gemini; Open Study Deck never sees or proxies that request.
 *   Google Analytics stays off until you allow it in Analytics Preferences, unless the deployment sets `VITE_ANALYTICS_LOAD_WITHOUT_CONSENT=true`; a saved Decline always prevents loading. No study content, generated decks, credentials, or personal data are ever sent as analytics data.
 *   PNG exports are rendered programmatically inside your browser DOM (client-side canvas screenshotting).

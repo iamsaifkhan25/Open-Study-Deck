@@ -30,7 +30,7 @@ import { initCommandPalette } from './ui/command-palette.js';
 import { initApiKey, openApiKeyDialog } from './ui/api-key.js';
 import {
   initAccessMode, syncAccessModeUI, setAccessMode, onAccessModeChange, resetTurnstileWidget,
-  setGuestMessage, guestErrorToUserMessage, mapGuestErrorToFailureCategory
+  setGuestMessage, guestErrorToUserMessage, isGuestLimitCode, mapGuestErrorToFailureCategory
 } from './ui/access-mode.js';
 import {
   initStudio, switchInputTab, setStudyMode, syncSelectedModel, updateCharCounter,
@@ -462,14 +462,19 @@ async function handleGuestGeneration() {
       trackAnalyticsEvent('generation_failed', { access_mode: 'guest', failure_category: mapGuestErrorToFailureCategory(code) });
       setGenerationLoadingState(false);
 
-      if (code === 'GUEST_DAILY_LIMIT_REACHED') {
+      const limitReached = isGuestLimitCode(code);
+      if (limitReached) {
         State.guestUsageRemaining = 0;
+        State.guestLimitCode = code;
+        State.guestResetsAt = payload.error.resetsAt || null;
         trackAnalyticsEvent('guest_quota_exhausted', {});
-        showToast(message, 'error', 9000, { action: { label: 'Use my key', onClick: () => { setAccessMode('byok'); if (!State.apiKey) openApiKeyDialog(); } } });
+        showToast(message, 'info', 9000, State.history.length
+          ? { action: { label: 'View saved decks', onClick: () => scrollToSection('library') } }
+          : {});
       } else {
         showToast(message, 'error', 7000);
       }
-      setGuestMessage(message, true);
+      setGuestMessage(message, !limitReached);
       syncAccessModeUI();
       restoreAfterFailure();
       return;
@@ -477,6 +482,8 @@ async function handleGuestGeneration() {
 
     if (payload.usage && typeof payload.usage.remaining === 'number') {
       State.guestUsageRemaining = payload.usage.remaining;
+      State.guestLimitCode = null;
+      State.guestResetsAt = payload.usage.resetsAt || null;
     }
     setGuestMessage('');
     syncAccessModeUI();

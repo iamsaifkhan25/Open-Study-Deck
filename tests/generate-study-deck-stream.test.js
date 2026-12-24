@@ -17,6 +17,11 @@ const DECK = {
   takeaway: 'Cells are the unit of life.'
 };
 
+// Decks charged to visitors, ignoring the network and site attempt counters.
+const visitorCharges = (env) => [...env.GUEST_USAGE.store.entries()]
+  .filter(([key]) => key.startsWith('guest:'))
+  .map(([, entry]) => entry.value ?? entry);
+
 function makeEnv(overrides = {}) {
   const store = new Map();
   return {
@@ -124,7 +129,7 @@ describe('generate-study-deck streaming', () => {
     assert.equal(done.event, 'done');
     assert.deepEqual(done.data.data, DECK);
     assert.equal(done.data.usage.remaining, 4);
-    assert.equal(env.GUEST_USAGE.store.size, 1);
+    assert.equal(visitorCharges(env).length, 1);
 
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /:streamGenerateContent\?alt=sse$/);
@@ -153,7 +158,7 @@ describe('generate-study-deck streaming', () => {
     assert.equal(names.at(-1), 'done');
     assert.equal(calls.length, 2);
     assert.match(calls[1].body.contents[0].parts[1].text, /shorter than usual/);
-    assert.equal(env.GUEST_USAGE.store.size, 1, 'charged once');
+    assert.equal(visitorCharges(env).length, 1, 'charged once');
   });
 
   test('invalid output ends with an error event and no quota charge', async () => {
@@ -164,7 +169,7 @@ describe('generate-study-deck streaming', () => {
     assert.equal(last.event, 'error');
     assert.equal(last.data.error.code, 'RESPONSE_INVALID_FORMAT');
     assert.equal(typeof last.data.error.message, 'string');
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('a prompt-level safety block ends with GEMINI_SAFETY_BLOCK and no retry', async () => {
@@ -179,7 +184,7 @@ describe('generate-study-deck streaming', () => {
     const env = makeEnv();
     const events = await collectEvents(await onRequestPost({ request: streamRequest(), env }));
     assert.equal(events.at(-1).data.error.code, 'GEMINI_QUOTA_EXCEEDED');
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('a stream that breaks mid-way is reported as service unavailable', async () => {
@@ -192,7 +197,7 @@ describe('generate-study-deck streaming', () => {
     const env = makeEnv();
     const events = await collectEvents(await onRequestPost({ request: streamRequest(), env }));
     assert.equal(events.at(-1).data.error.code, 'GEMINI_SERVICE_UNAVAILABLE');
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('checks before the quota still answer with plain JSON errors', async () => {
