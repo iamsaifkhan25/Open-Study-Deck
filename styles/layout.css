@@ -48,6 +48,7 @@
   .page-sub .site-header-inner { gap: var(--space-2); }
   .page-sub .header-actions,
   .page-sub .brand { gap: var(--space-1); }
+  .page-sub .header-actions .btn-primary { padding-inline: var(--space-2); }
 }
 
 .brand {
