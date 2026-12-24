@@ -23,6 +23,11 @@ function createDevKvNamespace() {
   };
 }
 
+// Decks charged to visitors, ignoring the network and site attempt counters.
+const visitorCharges = (env) => [...env.GUEST_USAGE.store.entries()]
+  .filter(([key]) => key.startsWith('guest:'))
+  .map(([, entry]) => entry.value ?? entry);
+
 function makeEnv(overrides = {}) {
   return {
     GUEST_MODE_ENABLED: 'true',
@@ -120,9 +125,9 @@ describe('generate-study-deck onRequestPost', () => {
     assert.equal(payload.usage.remaining, 4); // limit 5, minus this one successful generation
 
     // Quota charged exactly once.
-    assert.equal(env.GUEST_USAGE.store.size, 1);
-    const [[, entry]] = env.GUEST_USAGE.store.entries();
-    assert.equal(entry.value, '1');
+    assert.equal(visitorCharges(env).length, 1);
+    const [charged] = visitorCharges(env);
+    assert.equal(charged, '1');
   });
 
   test('MAX_TOKENS on first attempt triggers exactly one compact retry, which succeeds', async () => {
@@ -149,9 +154,9 @@ describe('generate-study-deck onRequestPost', () => {
     assert.match(secondPrompt, /shorter than usual/);
 
     // Quota charged exactly once despite 2 Gemini calls.
-    assert.equal(env.GUEST_USAGE.store.size, 1);
-    const [[, entry]] = env.GUEST_USAGE.store.entries();
-    assert.equal(entry.value, '1');
+    assert.equal(visitorCharges(env).length, 1);
+    const [charged] = visitorCharges(env);
+    assert.equal(charged, '1');
   });
 
   test('MAX_TOKENS on both attempts returns RESPONSE_TOO_LONG and never charges quota', async () => {
@@ -170,7 +175,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'RESPONSE_TOO_LONG');
     assert.equal(fetchCalls.length, 2, 'capped at exactly 2 calls total, never more');
-    assert.equal(env.GUEST_USAGE.store.size, 0, 'quota must not be charged on final failure');
+    assert.equal(visitorCharges(env).length, 0, 'quota must not be charged on final failure');
   });
 
   test('safety block on first attempt does NOT trigger a retry', async () => {
@@ -188,7 +193,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'GEMINI_SAFETY_BLOCK');
     assert.equal(fetchCalls.length, 1, 'safety block must not be retried');
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('an HTTP-level Gemini error (invalid key / 400) does NOT trigger a retry', async () => {
@@ -205,7 +210,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'SERVER_CONFIGURATION_ERROR');
     assert.equal(fetchCalls.length, 1, 'HTTP-level failures (invalid key, etc.) must not be retried');
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('429 quota-exceeded does NOT trigger a retry', async () => {
@@ -358,7 +363,7 @@ describe('generate-study-deck onRequestPost', () => {
       const payload = await res.json();
       assert.equal(payload.error.code, 'SERVER_CONFIGURATION_ERROR');
       assert.equal(siteverifyCalls, 0);
-      assert.equal(env.GUEST_USAGE.store.size, 0);
+      assert.equal(visitorCharges(env).length, 0);
     }
     assert.equal(fetchCalls.length, 0);
   });
@@ -375,7 +380,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'MODEL_UNAVAILABLE');
     assert.equal(fetchCalls.length, 1);
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('compact retry stays on the same configured model; charged once on success', async () => {
@@ -392,8 +397,8 @@ describe('generate-study-deck onRequestPost', () => {
       assert.match(call.url, /\/models\/gemini-3\.8-flash:generateContent$/);
       assert.deepEqual(call.body.generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
     }
-    const [[, entry]] = env.GUEST_USAGE.store.entries();
-    assert.equal(entry.value, '1');
+    const [charged] = visitorCharges(env);
+    assert.equal(charged, '1');
   });
 
   test('provider error on the compact retry: no third call and no quota charge', async () => {
@@ -408,7 +413,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'GEMINI_SERVICE_UNAVAILABLE');
     assert.equal(fetchCalls.length, 2);
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('rate limit (429 without quota wording) is not retried', async () => {
@@ -421,7 +426,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'GEMINI_RATE_LIMIT');
     assert.equal(fetchCalls.length, 1);
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('network failure calling Gemini is not retried and not charged', async () => {
@@ -440,7 +445,7 @@ describe('generate-study-deck onRequestPost', () => {
     const payload = await res.json();
     assert.equal(payload.error.code, 'GEMINI_SERVICE_UNAVAILABLE');
     assert.equal(geminiAttempts, 1);
-    assert.equal(env.GUEST_USAGE.store.size, 0);
+    assert.equal(visitorCharges(env).length, 0);
   });
 
   test('combines multipart text and ignores thought parts in the REST response', async () => {

@@ -123,8 +123,8 @@ change, so re-check before relying on them):
 
 1. Generate a long, random secret (e.g. `openssl rand -hex 32`).
 2. Add it as `RATE_LIMIT_SALT`, marked **Secret**.
-3. This salt is mixed into the SHA-256 hash of (visitor IP + UTC date) used
-   as the KV key for guest quota tracking — it ensures the hash can't be
+3. This salt signs the visitor cookie and is mixed into the SHA-256 hashes
+   (cookie ID or IP, plus UTC date) used as KV keys for guest quota tracking — it ensures the hash can't be
    brute-forced back to an IP address by a third party who doesn't know the
    salt. Rotating this value effectively resets everyone's daily quota
    bucket (a new hash space), so avoid rotating it casually.
@@ -136,9 +136,27 @@ Add these as normal (non-secret) environment variables:
 | Variable | Example | Purpose |
 |---|---|---|
 | `GUEST_MODE_ENABLED` | `true` | Master on/off switch for Guest Access. |
-| `GUEST_DAILY_LIMIT` | `5` | Successful guest generations allowed per visitor per UTC day. |
+| `GUEST_DAILY_LIMIT` | `5` | Successful guest generations allowed per browser per UTC day. |
+| `GUEST_NETWORK_DAILY_LIMIT` | `50` | Attempts allowed per IP (per /64 for IPv6) per UTC day. Default 50; never lower than `GUEST_DAILY_LIMIT`. |
+| `GUEST_SITE_DAILY_LIMIT` | `300` | Attempts allowed across all guests per UTC day, including failed ones. Default 300. |
 | `ALLOWED_ORIGINS` | `https://openstudydeck.com,https://www.openstudydeck.com` | Comma-separated allowlist checked against the request's `Origin` header as a defense-in-depth measure (Turnstile + KV quota are the primary abuse controls). Include local dev origins (e.g. `http://localhost:5173`) only in non-production environments. |
 | `GEMINI_GUEST_MAX_OUTPUT_TOKENS` | *(unset)* | Optional. Not secret. Overrides the mode-aware output-token budget (`shared/study-config.js` `OUTPUT_TOKEN_BUDGETS` — summary 4096, eli5 4096, flashcards 6144, notes 12288) for every guest generation, regardless of mode. Must be a safe integer between 256 and 16384; any missing or out-of-range value is ignored and the mode-aware default is used instead. The browser can never override this — it is only ever read from the server environment. |
+
+How the limits work together:
+
+- Each browser is recognised by a signed, random `osd_guest` cookie that
+  expires at UTC midnight, so people sharing one network each get their own
+  allowance. Without a valid cookie, a visitor shares one
+  `GUEST_DAILY_LIMIT` bucket with other cookieless visitors on that IP. The
+  cookie is signed with `RATE_LIMIT_SALT`; without a salt none is set.
+- Network and site attempts are counted before Gemini is called. If the site
+  attempt cannot be saved to KV, the generation is refused.
+- KV is eventually consistent, so a burst can go somewhat over these limits.
+  Set a quota or spend cap on the Google project as the hard stop.
+- A successful guest generation makes three KV writes. Check your Cloudflare
+  plan's daily KV write limit before raising `GUEST_SITE_DAILY_LIMIT`; on
+  the free plan (1,000 writes a day when this was written) it allows about
+  330 generations.
 
 ## 10. Configure Production and Preview environments separately
 
@@ -171,8 +189,9 @@ Before enabling Guest Access for real traffic:
 1. In Google Cloud Console, set a budget alert on the project tied to
    `GEMINI_API_KEY`.
 2. Review Gemini API quota limits for the project and confirm they're
-   appropriate for `GUEST_DAILY_LIMIT` × your expected visitor count.
-3. Remember `GUEST_DAILY_LIMIT` is a best-effort, per-visitor limiter (see
+   appropriate for `GUEST_SITE_DAILY_LIMIT` (each attempt makes at most
+   two Gemini calls).
+3. Remember the guest limits are best-effort (see
    the limitations note in `functions/_lib/quota.js`) — it reduces abuse but
    is not a hard billing guarantee on its own.
 

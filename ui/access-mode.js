@@ -4,10 +4,13 @@ import { normalizeGuestModelId, formatGuestModelNote } from '../shared/gemini-mo
 import { State, STORAGE } from './state.js';
 import { showToast } from './toast.js';
 import { safeStorage } from './dom.js';
+import { openApiKeyDialog } from './api-key.js';
 
 const $id = (id) => document.getElementById(id);
 const changeListeners = new Set();
 let explicitGuest = false;
+// true while an outage, not the visitor, has put the studio in BYOK mode.
+let switchedAutomatically = false;
 
 export function onAccessModeChange(fn) {
   changeListeners.add(fn);
@@ -40,12 +43,18 @@ export function initAccessMode() {
       if (!radio.checked) return;
       State.accessMode = radio.value === 'byok' ? 'byok' : 'guest';
       explicitGuest = State.accessMode === 'guest';
+      switchedAutomatically = false;
       storeMode();
       syncAccessModeUI();
     });
   });
 
   $id('guest-config-retry-btn')?.addEventListener('click', fetchPublicConfig);
+  $id('use-guest-btn')?.addEventListener('click', () => setAccessMode('guest'));
+  $id('use-own-key-btn')?.addEventListener('click', () => {
+    setAccessMode('byok');
+    if (!State.apiKey) openApiKeyDialog();
+  });
 
   syncAccessModeUI();
   fetchPublicConfig();
@@ -56,6 +65,7 @@ export function setAccessMode(mode) {
   if (!radio || radio.disabled) return false;
   radio.checked = true;
   State.accessMode = mode;
+  switchedAutomatically = false;
   storeMode();
   syncAccessModeUI();
   return true;
@@ -79,6 +89,11 @@ export async function fetchPublicConfig() {
       guestDailyLimit: Number(data.guestDailyLimit) > 0 ? Number(data.guestDailyLimit) : 5,
       guestModel: normalizeGuestModelId(data.guestModel)
     };
+    if (typeof data.guestRemaining === 'number') {
+      State.guestUsageRemaining = data.guestRemaining;
+      State.guestLimitCode = data.guestLimitCode || null;
+      State.guestResetsAt = data.guestResetsAt || null;
+    }
   } catch (err) {
     // The config endpoint could not be reached or parsed — NOT the same as
     // the owner disabling guest access, so it is reported differently.
@@ -90,6 +105,12 @@ export async function fetchPublicConfig() {
   }
 
   State.guestConfigLoaded = true;
+  // Guest access is back: undo the switch the outage caused.
+  if (switchedAutomatically && !guestAvailability().unavailable) {
+    switchedAutomatically = false;
+    State.accessMode = 'guest';
+    $id('access-mode-guest').checked = true;
+  }
   syncAccessModeUI();
 }
 
@@ -137,7 +158,8 @@ export function syncAccessModeUI() {
 
   if (unavailable && isGuest) {
     State.accessMode = 'byok';
-    if (explicitGuest) storeMode();
+    // Not stored: the next visit should start with guest access again.
+    switchedAutomatically = true;
     if (byokRadio) byokRadio.checked = true;
     if (guestRadio) guestRadio.checked = false;
     if (explicitGuest) showToast(
@@ -149,10 +171,12 @@ export function syncAccessModeUI() {
     return syncAccessModeUI();
   }
 
+  const title = $id('access-mode-title');
+  if (title) title.textContent = isGuest ? 'Free generations' : 'Your Gemini key';
   const desc = $id('access-mode-bar-desc');
   if (desc) {
     desc.textContent = isGuest
-      ? 'Free guest generations, no key needed. Limited per day to keep the service free.'
+      ? 'Free, with no account or setup. Limited per day to keep the service running.'
       : 'Uses your own Gemini key, sent straight from this browser to Google.';
   }
 
@@ -163,6 +187,13 @@ export function syncAccessModeUI() {
   const byokPanel = $id('byok-panel');
   if (guestPanel) guestPanel.hidden = !isGuest;
   if (byokPanel) byokPanel.hidden = isGuest;
+
+  const useGuest = $id('use-guest-btn');
+  if (useGuest) useGuest.hidden = !State.guestConfigLoaded || unavailable;
+  const useOwnKey = $id('use-own-key-btn');
+  if (useOwnKey) useOwnKey.hidden = State.guestUsageRemaining !== 0;
+  const headerKey = $id('api-modal-trigger');
+  if (headerKey) headerKey.hidden = isGuest;
 
   // Guest generations use a server-controlled model.
   const model = $id('model-selector');
@@ -197,8 +228,11 @@ export function syncAccessModeUI() {
     quota.textContent = remaining === null
       ? `Up to ${State.guestConfig.guestDailyLimit} free generations today`
       : remaining === 0
-        ? 'No guest generations left today'
+        ? 'No free generations left today'
         : `${remaining} free ${remaining === 1 ? 'generation' : 'generations'} left today`;
+  }
+  if (remaining === 0 && State.guestLimitCode) {
+    setGuestMessage(guestErrorToUserMessage(State.guestLimitCode, { resetsAt: State.guestResetsAt }));
   }
   syncQuota();
   renderTurnstileWidget();
@@ -237,7 +271,7 @@ async function renderTurnstileWidget() {
       size: 'flexible',
       callback: (token) => {
         State.turnstileToken = token;
-        setGuestMessage('');
+        if (State.guestUsageRemaining !== 0) setGuestMessage('');
       },
       'expired-callback': () => { State.turnstileToken = null; },
       'error-callback': () => {
@@ -269,6 +303,9 @@ export function mapGuestErrorToFailureCategory(code) {
     TURNSTILE_REQUIRED: 'invalid_input',
     TURNSTILE_FAILED: 'invalid_input',
     GUEST_DAILY_LIMIT_REACHED: 'quota',
+    GUEST_NETWORK_LIMIT_REACHED: 'quota',
+    GUEST_SITE_LIMIT_REACHED: 'quota',
+    GUEST_COUNTER_UNAVAILABLE: 'service_unavailable',
     INVALID_INPUT: 'invalid_input',
     INPUT_TOO_LARGE: 'invalid_input',
     UNSUPPORTED_FILE_TYPE: 'invalid_input',
@@ -287,6 +324,17 @@ export function mapGuestErrorToFailureCategory(code) {
   return map[code] || 'unknown';
 }
 
+const LIMIT_CODES = ['GUEST_DAILY_LIMIT_REACHED', 'GUEST_NETWORK_LIMIT_REACHED', 'GUEST_SITE_LIMIT_REACHED'];
+export const isGuestLimitCode = (code) => LIMIT_CODES.includes(code);
+
+function resetSentence(resetsAt) {
+  const reset = resetsAt ? new Date(resetsAt) : null;
+  const when = reset && !Number.isNaN(reset.getTime())
+    ? `at ${reset.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    : 'within a day';
+  return `More arrive ${when}. Your saved decks still work.`;
+}
+
 export function guestErrorToUserMessage(code, extra = {}) {
   switch (code) {
     case 'GUEST_MODE_DISABLED':
@@ -295,10 +343,14 @@ export function guestErrorToUserMessage(code, extra = {}) {
       return 'Please complete the verification check, then try again.';
     case 'TURNSTILE_FAILED':
       return 'Verification failed. Please retry the check.';
-    case 'GUEST_DAILY_LIMIT_REACHED': {
-      const resets = extra.resetsAt ? new Date(extra.resetsAt).toLocaleString() : 'later today';
-      return `You’ve used today’s free guest generations. They reset ${extra.resetsAt ? `at ${resets}` : resets}, or you can continue with your own Gemini key.`;
-    }
+    case 'GUEST_DAILY_LIMIT_REACHED':
+      return `You’ve used today’s free generations. ${resetSentence(extra.resetsAt)}`;
+    case 'GUEST_NETWORK_LIMIT_REACHED':
+      return `Your network has used today’s free generations. ${resetSentence(extra.resetsAt)}`;
+    case 'GUEST_SITE_LIMIT_REACHED':
+      return `Everyone’s free generations for today are used up. ${resetSentence(extra.resetsAt)}`;
+    case 'GUEST_COUNTER_UNAVAILABLE':
+      return 'Free generations are temporarily unavailable. Please try again later.';
     case 'INVALID_INPUT':
       return 'Your request could not be processed. Check your input and try again.';
     case 'INPUT_TOO_LARGE':

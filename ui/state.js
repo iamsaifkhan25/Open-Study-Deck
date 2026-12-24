@@ -35,6 +35,8 @@ export const State = {
   // distinct from the owner explicitly setting guestModeEnabled:false.
   guestConfigUnavailable: false,
   guestUsageRemaining: null,
+  guestLimitCode: null, // which daily limit is used up, as a server error code
+  guestResetsAt: null,
   turnstileWidgetId: null,
   turnstileToken: null
 };

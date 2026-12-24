@@ -101,7 +101,7 @@
           <svg class="icon sun-icon"><use href="/icons.svg#sun"/></svg>
           <svg class="icon moon-icon"><use href="/icons.svg#moon"/></svg>
         </button>
-        <button type="button" class="btn btn-secondary btn-sm key-button" id="api-modal-trigger" aria-describedby="header-key-state">
+        <button type="button" class="btn btn-secondary btn-sm key-button" id="api-modal-trigger" hidden aria-describedby="header-key-state">
           <svg class="icon"><use href="/icons.svg#key"/></svg>
           <span class="key-button-label">API key</span>
           <span class="status-dot" id="header-key-dot"></span>
@@ -288,18 +288,8 @@
             <div class="studio-access" id="access-mode-bar">
               <div class="studio-access-row">
                 <div class="studio-access-info">
-                  <h3 class="studio-access-title">Access</h3>
-                  <p class="field-hint" id="access-mode-bar-desc">Try instantly as a guest with limited generations, or use your own Gemini key for extra quota.</p>
-                </div>
-                <div class="segmented" role="radiogroup" aria-label="Access mode">
-                  <label class="access-mode-pill" for="access-mode-guest">
-                    <input type="radio" name="access-mode" id="access-mode-guest" value="guest" checked aria-describedby="guest-status-message">
-                    <span>Guest</span>
-                  </label>
-                  <label class="access-mode-pill" for="access-mode-byok">
-                    <input type="radio" name="access-mode" id="access-mode-byok" value="byok">
-                    <span>My API key</span>
-                  </label>
+                  <h3 class="studio-access-title" id="access-mode-title">Free generations</h3>
+                  <p class="field-hint" id="access-mode-bar-desc">Free, with no account or setup. Limited per day to keep the service running.</p>
                 </div>
               </div>
 
@@ -313,11 +303,13 @@
                 </div>
                 <div id="turnstile-container" class="turnstile-container"></div>
                 <p class="guest-status-message" id="guest-status-message" role="status" aria-live="polite"></p>
+                <button type="button" class="link-button guest-config-retry-btn" id="use-own-key-btn" hidden>Use your own Gemini key</button>
               </div>
 
               <div class="byok-panel" id="byok-panel" hidden>
                 <span class="status-pill"><span class="status-dot" id="byok-key-dot"></span><span id="byok-key-text">No key saved</span></span>
                 <button type="button" class="btn btn-secondary btn-sm" data-open-dialog="api-modal">Manage key</button>
+                <button type="button" class="link-button guest-config-retry-btn" id="use-guest-btn" hidden>Switch to free access</button>
               </div>
 
               <button type="button" class="link-button guest-config-retry-btn" id="guest-config-retry-btn" hidden>
@@ -419,11 +411,25 @@
                 <details class="options">
                   <summary class="step-head">
                     <span class="step-num" aria-hidden="true">3</span>
-                    <span class="step-title">Options</span>
+                    <span class="step-title">Advanced options</span>
                     <span class="options-summary" id="options-summary">Optional</span>
                     <svg class="icon options-chevron"><use href="/icons.svg#chevron-down"/></svg>
                   </summary>
                   <div class="options-body">
+                    <div class="field">
+                      <span class="field-label">AI access</span>
+                      <div class="segmented" role="radiogroup" aria-label="Access mode">
+                        <label class="access-mode-pill" for="access-mode-guest">
+                          <input type="radio" name="access-mode" id="access-mode-guest" value="guest" checked aria-describedby="guest-status-message">
+                          <span>Free access</span>
+                        </label>
+                        <label class="access-mode-pill" for="access-mode-byok">
+                          <input type="radio" name="access-mode" id="access-mode-byok" value="byok">
+                          <span>My API key</span>
+                        </label>
+                      </div>
+                      <p class="field-hint">Free access needs no setup. Your own Gemini key is optional, for heavy use.</p>
+                    </div>
                     <div class="field">
                       <label class="field-label" for="model-selector">Gemini model</label>
                       <select id="model-selector" class="select">
@@ -650,7 +656,7 @@
               </div>
             </div>
             <ul class="privacy-points">
-              <li><strong>Guest access</strong> sends your text or image through Open Study Deck's Cloudflare Function to Google Gemini, using a shared key. Your content isn't stored; a hashed, temporary counter enforces the daily limit.</li>
+              <li><strong>Guest access</strong> sends your text or image through Open Study Deck's Cloudflare Function to Google Gemini, using a shared key. Your content isn't stored; hashed, temporary counters and a one-day cookie enforce the daily limit.</li>
               <li><strong>Your own key</strong> sends requests straight from your browser to Google. The key stays in this browser's session storage (or local storage if you choose "Remember").</li>
               <li><strong>Analytics</strong> are off unless you allow them, and never include your study content, decks or keys.</li>
             </ul>
@@ -710,7 +716,7 @@
           <details class="accordion" data-faq-topic="basics privacy">
             <summary>How does Guest Access work, and what happens to my content?</summary>
             <div class="accordion-body">
-              <p>Your text or image goes from your browser to Open Study Deck's Cloudflare Function, which forwards it to Google Gemini with a shared key and returns the result. Open Study Deck doesn't save your content or the generated deck. A hashed, non-reversible value is kept temporarily to enforce the daily guest limit; your raw IP address is never stored. Cloudflare Turnstile protects guest generations from bots.</p>
+              <p>Your text or image goes from your browser to Open Study Deck's Cloudflare Function, which forwards it to Google Gemini with a shared key and returns the result. Open Study Deck doesn't save your content or the generated deck. A random cookie that lasts until midnight UTC and hashed, temporary counters enforce the daily limits; your raw IP address is never stored. Cloudflare Turnstile protects guest generations from bots.</p>
             </div>
           </details>
 
@@ -777,7 +783,7 @@
           <details class="accordion" data-faq-topic="limits">
             <summary>Is there a daily limit?</summary>
             <div class="accordion-body">
-              <p>Guest Access has a small daily limit, shown above the generate button. With your own key, Open Study Deck adds no limit of its own; model availability, quota, rate limits and billing come from your Google AI project.</p>
+              <p>Free Guest Access has a small daily limit per browser, shown above the generate button, plus higher limits per network and for the whole site. All reset at midnight UTC. With your own key, Open Study Deck adds no limit of its own; model availability, quota, rate limits and billing come from your Google AI project.</p>
             </div>
           </details>
 

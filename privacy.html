@@ -89,7 +89,7 @@
             <li>Open Study Deck does not intentionally retain your submitted content or the generated response &mdash; there is no database storing guest generations.</li>
             <li>Cloudflare and Google process the request as infrastructure/service providers under their own applicable terms.</li>
             <li>Guest Access is protected by Cloudflare Turnstile, a bot-verification challenge. Turnstile runs in your browser and is verified server-side before any request is processed.</li>
-            <li>To enforce a daily generation limit, Open Study Deck temporarily stores a salted, one-way hash of your IP address plus the current date in Cloudflare KV, along with a generation count. Your raw IP address is never stored. This record automatically expires and is used only for quota enforcement, not identification.</li>
+            <li>To enforce a daily generation limit, Open Study Deck sets a strictly necessary cookie (<code>osd_guest</code>) holding a random ID. It is set when you open the studio page, scripts cannot read it, and it expires at midnight UTC. Cloudflare KV temporarily stores salted, one-way hashes of that ID and of your IP address, each combined with the current date, along with generation counts. Your raw IP address is never stored. These records expire automatically and are used only for quota enforcement, not identification.</li>
             <li>Ordinary server metadata (such as request logs) may exist transiently at the Cloudflare/Google infrastructure level, outside of any Open Study Deck-controlled database.</li>
           </ul>
 
