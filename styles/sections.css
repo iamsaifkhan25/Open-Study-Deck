@@ -403,6 +403,8 @@
 /* ===================== STUDIO ===================== */
 .studio-grid {
   display: grid;
+  /* minmax(0, …): wide content must never stretch the page past the screen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   align-items: start;
 }
@@ -482,6 +484,13 @@
   font-family: var(--font-mono);
   font-size: 0.75rem;
   white-space: nowrap;
+}
+
+/* The full-size Turnstile widget is at least 300px wide. On narrow phones it
+   borrows the access block's side padding and border to fit; below that,
+   ui/access-mode.js asks for the compact widget. */
+.turnstile-container[data-size='flexible'] {
+  margin-inline: max(var(--space-4) * -1 - 1px, min(0px, (100% - 300px) / 2));
 }
 
 .turnstile-container:empty {
@@ -754,6 +763,11 @@ body.is-dragging-file::after {
   background: var(--surface);
   cursor: pointer;
   transition: border-color var(--dur-fast), background-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+
+/* "Flashcards" needs the extra room beside its icon on the smallest phones. */
+@media (max-width: 340px) {
+  .mode-option-body { column-gap: var(--space-2); }
 }
 
 .mode-option-body:hover {

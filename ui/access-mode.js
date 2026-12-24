@@ -240,6 +240,15 @@ export function syncAccessModeUI() {
 
 // --- Turnstile ---------------------------------------------------------------
 let turnstileScriptPromise = null;
+// Cloudflare's 'flexible' widget never gets narrower than this.
+const TURNSTILE_FLEXIBLE_MIN_WIDTH = 300;
+
+/** The full-width widget where it fits, the compact one on small screens. */
+function turnstileSize() {
+  // Measured on the access block: the container itself is hidden while empty.
+  const available = $id('access-mode-bar')?.offsetWidth || 0;
+  return available > 0 && available < TURNSTILE_FLEXIBLE_MIN_WIDTH ? 'compact' : 'flexible';
+}
 
 function loadTurnstileScript() {
   if (window.turnstile) return Promise.resolve();
@@ -265,10 +274,12 @@ async function renderTurnstileWidget() {
   try {
     await loadTurnstileScript();
     if (!window.turnstile || State.turnstileWidgetId !== null) return;
+    const size = turnstileSize();
+    container.dataset.size = size; // lets the CSS make room for the full-size widget
     State.turnstileWidgetId = window.turnstile.render(container, {
       sitekey: State.guestConfig.turnstileSiteKey,
       theme: document.body.classList.contains('dark-mode') ? 'dark' : 'light',
-      size: 'flexible',
+      size,
       callback: (token) => {
         State.turnstileToken = token;
         if (State.guestUsageRemaining !== 0) setGuestMessage('');
