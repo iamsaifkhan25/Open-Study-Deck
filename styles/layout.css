@@ -43,6 +43,13 @@
   padding-inline: var(--gutter);
 }
 
+/* The name, theme button and "Open studio" only just miss fitting at 320px. */
+@media (max-width: 359px) {
+  .page-sub .site-header-inner { gap: var(--space-2); }
+  .page-sub .header-actions,
+  .page-sub .brand { gap: var(--space-1); }
+}
+
 .brand {
   display: inline-flex;
   align-items: center;

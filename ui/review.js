@@ -45,6 +45,7 @@ export function createReview({ onTrack = () => {} } = {}) {
   };
 
   let session = null;
+  let advanceTimer = 0; // set while a graded card slides away
 
   function save() {
     const all = loadAll();
@@ -53,6 +54,8 @@ export function createReview({ onTrack = () => {} } = {}) {
   }
 
   function render() {
+    clearTimeout(advanceTimer);
+    advanceTimer = 0;
     const { queue, total, seen, correctFirstTry, cards } = session;
     const finished = queue.length === 0;
     const pct = total ? Math.round(((total - queue.length) / total) * 100) : 100;
@@ -79,14 +82,15 @@ export function createReview({ onTrack = () => {} } = {}) {
   }
 
   function flip() {
-    if (!session || !session.queue.length) return;
+    if (advanceTimer || !session || !session.queue.length) return;
     const flipped = el.card.classList.toggle('is-flipped');
     const card = session.cards[session.queue[0]];
     el.card.setAttribute('aria-label', flipped ? `Answer: ${card.answer}` : `Question: ${card.question}. Press to show the answer.`);
   }
 
   function grade(correct) {
-    if (!session || !session.queue.length) return;
+    // Ignore input until the next card is showing, or it would be graded unseen.
+    if (advanceTimer || !session || !session.queue.length) return;
     const index = session.queue[0];
     if (!session.seen.has(index)) {
       session.seen.add(index);
@@ -100,7 +104,7 @@ export function createReview({ onTrack = () => {} } = {}) {
       render();
     } else {
       el.card.classList.add(correct ? 'swipe-right' : 'swipe-left');
-      setTimeout(render, 180);
+      advanceTimer = setTimeout(render, 180);
     }
     if (!session.queue.length) {
       session.completed = true;
@@ -126,7 +130,14 @@ export function createReview({ onTrack = () => {} } = {}) {
     return true;
   }
 
-  el.card.addEventListener('click', flip);
+  // A mouse drag ends in a click that must not flip the next card. Touch
+  // swipes usually don't, so the flag is also cleared by the next press.
+  let swiped = false;
+  el.card.addEventListener('click', (e) => {
+    const endOfSwipe = swiped && e.detail > 0;
+    swiped = false;
+    if (!endOfSwipe) flip();
+  });
   el.again.addEventListener('click', () => grade(false));
   el.good.addEventListener('click', () => grade(true));
   el.restart.addEventListener('click', () => session && start(session.deck, { all: true, scope: 'restart' }));
@@ -160,14 +171,17 @@ export function createReview({ onTrack = () => {} } = {}) {
 
   // Swipe: horizontal drag past 70px grades the card.
   let startX = null;
-  el.card.addEventListener('pointerdown', (e) => { startX = e.clientX; });
+  el.card.addEventListener('pointerdown', (e) => {
+    startX = e.clientX;
+    swiped = false;
+  });
   el.card.addEventListener('pointerup', (e) => {
     if (startX === null) return;
     const dx = e.clientX - startX;
     startX = null;
     if (Math.abs(dx) > 70) {
       e.preventDefault();
-      el.card.addEventListener('click', (ev) => ev.stopImmediatePropagation(), { once: true, capture: true });
+      swiped = true;
       grade(dx > 0);
     }
   });

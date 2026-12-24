@@ -146,7 +146,11 @@ function initImageInput() {
       pick();
     }
   });
-  fileInput.addEventListener('change', () => processUploadedFile(fileInput.files && fileInput.files[0]));
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = ''; // so picking the same file again still counts as a change
+    processUploadedFile(file);
+  });
 
   $id('btn-remove-file').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -189,8 +193,11 @@ function initImageInput() {
     }
   });
 
-  // Paste an image from the clipboard (unless typing in a field).
+  // Paste an image from the clipboard. Word and Excel put a picture next to
+  // copied text, so text pasted into a field stays text.
   document.addEventListener('paste', (e) => {
+    const inField = e.target instanceof Element && e.target.closest('input, textarea');
+    if (inField && e.clipboardData?.getData('text/plain')) return;
     const file = firstImageFile(Array.from(e.clipboardData?.items || [])
       .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile()));

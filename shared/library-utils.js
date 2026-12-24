@@ -101,6 +101,12 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** A usable time in ms. Dates outside JavaScript's range would break rendering. */
+export function safeTimestamp(value, fallback = Date.now()) {
+  const ms = Number(value);
+  return Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? ms : fallback;
+}
+
 /** Minimal structural check so a rendered deck can't throw. */
 export function isValidDeck(deck) {
   if (!isPlainObject(deck) || !isPlainObject(deck.data)) return false;
@@ -155,10 +161,16 @@ export function parseLibraryImport(text) {
       data: raw.data,
       sourceType: raw.sourceType === 'image' ? 'image' : 'text',
       accessMode: raw.accessMode === 'guest' ? 'guest' : 'byok',
-      timestamp: Number.isFinite(Number(raw.timestamp)) ? Number(raw.timestamp) : Date.now()
+      timestamp: safeTimestamp(raw.timestamp)
     });
   });
   return { decks, skipped };
+}
+
+/** Undoes "Clear all": puts `backup` back after any decks added since. */
+export function restoreDecks(current, backup) {
+  const kept = new Set(current.map((d) => d.id));
+  return [...current, ...backup.filter((d) => !kept.has(d.id))];
 }
 
 /** Adds imported decks, skipping ids already present. Newest first, capped. */

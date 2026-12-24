@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   filterDecks, groupDecksByDate, renameDeck, duplicateDeck, buildLibraryExport,
-  parseLibraryImport, mergeLibraries, isValidDeck
+  parseLibraryImport, mergeLibraries, isValidDeck, restoreDecks, safeTimestamp
 } from '../shared/library-utils.js';
 
 const now = new Date('2026-05-10T15:00:00').getTime();
@@ -57,4 +57,18 @@ test('import rejects bad input and skips malformed decks', () => {
   assert.equal(ok.length, 1);
   assert.equal(skipped, 2);
   assert.equal(isValidDeck(decks[3]), true);
+});
+
+test('impossible dates are replaced so the library can still render', () => {
+  assert.equal(safeTimestamp(1e18, 5), 5);
+  assert.equal(safeTimestamp(undefined, 5), 5);
+  assert.equal(safeTimestamp(now, 5), now);
+  const { decks: [imported] } = parseLibraryImport(JSON.stringify([{ ...decks[0], timestamp: 1e18 }]));
+  assert.doesNotThrow(() => new Date(imported.timestamp).toISOString());
+});
+
+test('undoing "Clear all" keeps decks made since', () => {
+  const made = deck('new', 'summary', 'New', now, { bullets: [] });
+  assert.deepEqual(restoreDecks([made], decks.slice(0, 2)).map((d) => d.id), ['new', 'a', 'b']);
+  assert.deepEqual(restoreDecks([decks[0]], decks.slice(0, 2)).map((d) => d.id), ['a', 'b']);
 });

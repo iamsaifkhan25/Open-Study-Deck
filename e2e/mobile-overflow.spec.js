@@ -45,3 +45,13 @@ for (const [width, size] of [[320, 'compact'], [360, 'compact'], [375, 'flexible
     expect(fit).toEqual({ page: true, widget: true, inset: true });
   });
 }
+
+for (const path of ['/about', '/contact', '/privacy', '/terms', '/projects']) {
+  test(`${path} fits a 320px screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await blockThirdParties(page);
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+}

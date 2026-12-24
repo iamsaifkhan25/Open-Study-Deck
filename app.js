@@ -15,7 +15,7 @@ import { generateByokDeck } from './shared/byok-generation.js';
 import { parsePartialJson } from './shared/partial-json.js';
 import { readSseStream } from './shared/sse.js';
 import { mapByokErrorToFailure } from './shared/byok-error-mapping.js';
-import { renameDeck, duplicateDeck, buildLibraryExport, parseLibraryImport, mergeLibraries, newDeckId } from './shared/library-utils.js';
+import { renameDeck, duplicateDeck, buildLibraryExport, parseLibraryImport, mergeLibraries, restoreDecks, safeTimestamp, newDeckId } from './shared/library-utils.js';
 import { initializeAnalyticsConsent, trackAnalyticsEvent } from './analytics-consent.js';
 import { initRazorpayDonationFlow } from './shared/razorpay-donations.js';
 
@@ -52,7 +52,9 @@ let review;
    -------------------------------------------------------------------------- */
 function loadHistory() {
   const raw = readJson(STORAGE.history, []);
-  State.history = Array.isArray(raw) ? raw.filter((d) => d && d.id && d.data) : [];
+  State.history = Array.isArray(raw)
+    ? raw.filter((d) => d && d.id && d.data).map((d) => ({ ...d, timestamp: safeTimestamp(d.timestamp) }))
+    : [];
 }
 
 function saveHistory() {
@@ -263,12 +265,12 @@ function gatherGenerationInput() {
   };
 }
 
-function finishGeneration(parsedData, input, accessMode, delivery = 'batch') {
+function finishGeneration(parsedData, input, mode, accessMode, delivery = 'batch') {
   const deck = {
     id: newDeckId(),
     title: parsedData.title || 'Untitled study deck',
     subtitle: parsedData.subtitle || `Source: ${input.sourceContext}`,
-    mode: State.selectedMode,
+    mode,
     data: parsedData,
     sourceType: input.inputType,
     accessMode,
@@ -281,7 +283,7 @@ function finishGeneration(parsedData, input, accessMode, delivery = 'batch') {
     deck.mode === 'flashcards' ? 'Deck ready — press Study to review your flashcards.' : 'Deck ready and saved to your library.',
     'success'
   );
-  trackAnalyticsEvent('generation_succeeded', { access_mode: accessMode, study_mode: State.selectedMode, input_type: input.inputType, delivery });
+  trackAnalyticsEvent('generation_succeeded', { access_mode: accessMode, study_mode: mode, input_type: input.inputType, delivery });
   maybeNudgeSupport();
 }
 
@@ -333,17 +335,19 @@ async function handleByokGeneration() {
   }
   const input = gatherGenerationInput();
   if (!input) return;
+  // Fixed for this run: the picker can change while the deck is being written.
+  const mode = State.selectedMode;
 
   const payloadObject = input.inputType === 'image'
     ? { inlineData: { data: input.imageBase64, mimeType: input.imageMimeType } }
     : input.text;
   const sourceLength = input.inputType === 'text' ? input.text.length : 0;
 
-  trackAnalyticsEvent('generation_started', { access_mode: 'byok', study_mode: State.selectedMode, input_type: input.inputType });
+  trackAnalyticsEvent('generation_started', { access_mode: 'byok', study_mode: mode, input_type: input.inputType });
   setGenerationLoadingState(true);
   const model = syncSelectedModel(State.selectedModel);
 
-  const preview = createStreamPreview(State.selectedMode);
+  const preview = createStreamPreview(mode);
   try {
     // Bundled from npm and loaded only when needed.
     const { GoogleGenAI } = await import('@google/genai');
@@ -352,7 +356,7 @@ async function handleByokGeneration() {
       ai,
       model,
       payloadObject,
-      mode: State.selectedMode,
+      mode,
       subjectContext: State.focusSubjectContext,
       sourceLength,
       onDelta: preview.push,
@@ -361,7 +365,7 @@ async function handleByokGeneration() {
     const delivery = preview.started ? 'stream' : 'batch';
     preview.stop();
     setGenerationLoadingState(false);
-    finishGeneration(result.data, input, 'byok', delivery);
+    finishGeneration(result.data, input, mode, 'byok', delivery);
   } catch (err) {
     preview.stop();
     const mapped = err && err.responseIssue
@@ -408,6 +412,8 @@ async function handleGuestGeneration() {
 
   const input = gatherGenerationInput();
   if (!input) return;
+  // Fixed for this run: the picker can change while the deck is being written.
+  const mode = State.selectedMode;
 
   if (input.inputType === 'text' && input.text.length > MAX_TEXT_INPUT_LENGTH) {
     showToast(`Guest text is limited to ${MAX_TEXT_INPUT_LENGTH.toLocaleString()} characters. Shorten it or use your own key.`, 'warning');
@@ -432,7 +438,7 @@ async function handleGuestGeneration() {
   }
 
   const requestBody = {
-    mode: State.selectedMode,
+    mode,
     inputType: input.inputType,
     subjectContext: State.focusSubjectContext,
     turnstileToken: State.turnstileToken
@@ -440,10 +446,10 @@ async function handleGuestGeneration() {
   if (input.inputType === 'image') requestBody.image = { data: input.imageBase64, mimeType: input.imageMimeType };
   else requestBody.text = input.text;
 
-  trackAnalyticsEvent('generation_started', { access_mode: 'guest', study_mode: State.selectedMode, input_type: input.inputType });
+  trackAnalyticsEvent('generation_started', { access_mode: 'guest', study_mode: mode, input_type: input.inputType });
   setGenerationLoadingState(true);
 
-  const preview = createStreamPreview(State.selectedMode);
+  const preview = createStreamPreview(mode);
   try {
     const res = await fetch('/api/generate-study-deck', {
       method: 'POST',
@@ -488,7 +494,7 @@ async function handleGuestGeneration() {
     setGuestMessage('');
     syncAccessModeUI();
     setGenerationLoadingState(false);
-    finishGeneration(payload.data, input, 'guest', preview.started ? 'stream' : 'batch');
+    finishGeneration(payload.data, input, mode, 'guest', preview.started ? 'stream' : 'batch');
   } catch (err) {
     preview.stop();
     showToast('Network error while contacting the guest service. Check your connection and try again.', 'error', 6000);
@@ -563,8 +569,19 @@ function openFullscreenView() {
    Library actions
    -------------------------------------------------------------------------- */
 function openDeckFromLibrary(id) {
+  // The canvas belongs to the deck being written until it is finished.
+  if (State.isGenerating) {
+    showToast('Your new deck is still being written. Open this one when it’s done.', 'info');
+    return;
+  }
   withViewTransition(() => loadDeck(id));
   scrollToSection('studio');
+}
+
+/** Forgets the open deck, leaving the canvas alone while a new one is written. */
+function closeActiveDeck() {
+  if (State.isGenerating) State.activeDeckId = null;
+  else setEmptyState();
 }
 
 function startReview(id = State.activeDeckId) {
@@ -599,7 +616,7 @@ function renameInline(id) {
     if (save && input.value.trim() && input.value.trim() !== deck.title) {
       State.history = renameDeck(State.history, id, input.value);
       saveHistory();
-      if (State.activeDeckId === id) loadDeck(id);
+      if (State.activeDeckId === id && !State.isGenerating) loadDeck(id);
       showToast('Deck renamed.', 'success', 2000);
     } else {
       library.render();
@@ -621,8 +638,8 @@ function deleteDeck(id) {
   if (index === -1) return;
   const [removed] = State.history.splice(index, 1);
   saveHistory();
-  if (State.activeDeckId === id) setEmptyState();
-  showToast(`Deleted “${removed.title}”.`, 'info', 6000, {
+  if (State.activeDeckId === id) closeActiveDeck();
+  const toast = showToast(`Deleted “${removed.title}”.`, 'info', 6000, {
     action: {
       label: 'Undo',
       onClick: () => {
@@ -632,10 +649,13 @@ function deleteDeck(id) {
       }
     }
   });
-  // Review progress is dropped only once the undo window has passed.
-  setTimeout(() => {
-    if (!State.history.some((d) => d.id === id)) forgetReviewProgress(id);
-  }, 7000);
+  // Review progress is dropped only once Undo is gone. Pointing at the toast
+  // keeps it open, so check the toast itself rather than a fixed delay.
+  const forgetWhenFinal = () => {
+    if (toast.isConnected) setTimeout(forgetWhenFinal, 1000);
+    else if (!State.history.some((d) => d.id === id)) forgetReviewProgress(id);
+  };
+  setTimeout(forgetWhenFinal, 1000);
 }
 
 function clearAllDecks() {
@@ -643,12 +663,13 @@ function clearAllDecks() {
   const backup = State.history;
   State.history = [];
   saveHistory();
-  setEmptyState();
+  closeActiveDeck();
   showToast(`Cleared ${backup.length} ${backup.length === 1 ? 'deck' : 'decks'}.`, 'info', 8000, {
     action: {
       label: 'Undo',
       onClick: () => {
-        State.history = backup;
+        // Keep decks made or imported since the library was cleared.
+        State.history = restoreDecks(State.history, backup);
         saveHistory();
         showToast('Library restored.', 'success', 2000);
       }
@@ -767,7 +788,7 @@ async function installApp() {
 }
 
 function commands() {
-  const deck = activeDeck();
+  const deck = State.isGenerating ? null : activeDeck();
   const go = (id) => () => scrollToSection(id);
   const mode = (m) => () => {
     setStudyMode(m);
